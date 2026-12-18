@@ -75,7 +75,9 @@ if (!REAL) {
   });
 }
 await page.goto(URL);
-await page.getByText(CONNECTION).first().waitFor({ timeout: 15000 });
+await page.locator('.app-shell').waitFor({ timeout: 15000 });
+// The tree (and so the connection's name) is hidden in narrow windows; don't insist on it.
+await page.getByText(CONNECTION).first().waitFor({ timeout: 5000 }).catch(() => {});
 console.log(`loaded ${URL}`);
 
 try {
@@ -121,10 +123,10 @@ try {
         const scope = (await dialog.count()) > 0 ? dialog.first() : page;
         const text = arg();
         // Exact text first; icon buttons only have a title or aria-label.
-        const byText = scope.getByText(text, { exact: true });
+        const byText = scope.getByText(text, { exact: true }).filter({ visible: true });
         const target = (await byText.count()) > 0
           ? byText.first()
-          : scope.locator(`[title="${text}"], [aria-label="${text}"]`).first();
+          : scope.locator(`[title="${text}"], [aria-label="${text}"]`).filter({ visible: true }).first();
         await target.click({ timeout: 5000 });
         await page.waitForTimeout(400);
         break;
