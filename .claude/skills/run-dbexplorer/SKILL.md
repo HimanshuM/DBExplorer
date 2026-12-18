@@ -90,8 +90,9 @@ npx -y -p playwright@1.62.1 node .claude/skills/run-dbexplorer/driver.mjs \
 |---|---|
 | `connect` | click the "Stub DB" connection in the explorer tree |
 | `sql <text>` | replace the editor text, run it (Ctrl+Enter), wait for the grid |
+| `type <text>` | replace the editor text without running it. Follow with `press Control+Enter` when the run may stop at the confirmation dialog |
 | `shot <name>` | screenshot to `$SHOTS/<name>.png` (default `/tmp/dbexplorer-shots`) |
-| `click <text>` | click the first element with exactly that text, such as a column header |
+| `click <text>` | click the first element with exactly that text, such as a column header. With a dialog open, it looks inside the dialog first |
 | `press <key>` | key press, e.g. `Escape` |
 | `scroll <dy>` | mouse-wheel over the results region |
 | `wait <ms>` | sleep |
@@ -140,6 +141,12 @@ cd frontend && npm run build                # tsc type-check + vite build
 - **Typing into Monaco:** Playwright's `keyboard.type()` gets mangled by autocomplete (`select * from` became `see * fromr`). The driver uses `keyboard.insertText()` and then presses Escape.
 - **Importing Playwright:** `npx -p playwright node script.mjs` doesn't make `playwright` importable from a script outside the npx cache. The driver works around this by locating the package through `node_modules/.bin` on `PATH`.
 - **`wails dev` rewrites `frontend/package.json.md5` when `package.json` changed:** commit it along with the dependency change.
+- **Testing the write-safety net:** give the scratch profiles an `"environment"` (`"dev"`, `"staging"` or `"prod"`); pointing a Dev and a Prod profile at the same throwaway Postgres works well. Then:
+  - Prod tabs start read-only, so `click Read-only` toggles "Allow writes".
+  - The confirmation dialog's buttons are `Cancel` and `Run` (`Run on Prod` on Prod); `press Escape` also cancels.
+  - Check the database with `docker exec dbexplorer-run-pg psql -U postgres -tAc "..."` to prove a cancelled run changed nothing.
+- **Ctrl+Enter runs only the statement under the cursor** when nothing is selected, so a two-statement script typed on one line runs (and is checked) only the last statement.
+- **The stub's `CheckRun` never asks for confirmation.** Stub mode can't show the safety net; use real mode for it.
 - **Monaco's suggestion popup can stay open in screenshots** (e.g. an `INDEX` suggestion after `ORDER BY id`). It's harmless; add `press Escape shot <name>` if it gets in the way.
 
 ## Troubleshooting

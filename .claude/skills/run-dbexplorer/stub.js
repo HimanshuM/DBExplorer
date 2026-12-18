@@ -81,6 +81,11 @@
         }, 50);
         return { jobId, sessionId: 'stub-session', backendPid: 1 };
       },
+      // No safety checks in the stub: every query runs straight away.
+      CheckRun: (req) => ({
+        environment: 'dev', readOnly: req.readOnly, blockedByReadOnly: false,
+        requiresConfirmation: false, statements: [],
+      }),
       GetResultSchema: () => schema,
       GetRows: (_profileID, req) => {
         const slice = rows.slice(req.start, req.start + req.count);

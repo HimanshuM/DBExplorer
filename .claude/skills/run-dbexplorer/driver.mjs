@@ -6,9 +6,10 @@
 //
 // Steps run in order (default: connect, sql "select * from customers", shot results):
 //   connect               click the stub connection in the explorer tree
-//   sql <text>            replace the editor text and run it (Ctrl+Enter)
+//   sql <text>            replace the editor text and run it (Ctrl+Enter), wait for the grid
+//   type <text>           replace the editor text without running it (then e.g. press Control+Enter)
 //   shot <name>           screenshot -> $SHOTS/<name>.png (default /tmp/dbexplorer-shots)
-//   click <text>          click the first element whose text is exactly <text>
+//   click <text>          click the first element whose text is exactly <text> (inside an open dialog first)
 //   press <key>           keyboard press, e.g. Escape, Control+Enter
 //   scroll <dy>           mouse-wheel over the results grid
 //   wait <ms>             sleep
@@ -93,16 +94,26 @@ try {
         await page.waitForTimeout(500);
         break;
       }
+      case 'type':
+        await page.locator('.monaco-editor').first().click();
+        await page.keyboard.press('Control+A');
+        await page.keyboard.insertText(arg());
+        await page.keyboard.press('Escape');
+        break;
       case 'shot': {
         const file = path.join(SHOTS, `${arg()}.png`);
         await page.screenshot({ path: file });
         console.log(`screenshot ${file}`);
         break;
       }
-      case 'click':
-        await page.getByText(arg(), { exact: true }).first().click({ timeout: 5000 });
+      case 'click': {
+        // With a dialog open, look inside it first (the toolbar also has a "Cancel").
+        const dialog = page.locator('[role=alertdialog]');
+        const scope = (await dialog.count()) > 0 ? dialog.first() : page;
+        await scope.getByText(arg(), { exact: true }).first().click({ timeout: 5000 });
         await page.waitForTimeout(400);
         break;
+      }
       case 'press':
         await page.keyboard.press(arg());
         break;
