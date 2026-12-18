@@ -43,6 +43,42 @@ type SecretRef struct {
 // It is never persisted to the profile file.
 const PasswordOption = "password"
 
+// ClearPasswordOption is an Options key the connection form sends, set to
+// "true", to remove the saved password. It is never persisted.
+const ClearPasswordOption = "clearPassword"
+
+// ClearsPassword reports whether the profile asks for its saved password to be
+// removed.
+func (p ConnProfile) ClearsPassword() bool {
+	return p.Options[ClearPasswordOption] == "true"
+}
+
+// WithoutClearPassword returns a copy of the profile without the
+// ClearPasswordOption request.
+func (p ConnProfile) WithoutClearPassword() ConnProfile {
+	if _, ok := p.Options[ClearPasswordOption]; !ok {
+		return p
+	}
+	return p.withoutOption(ClearPasswordOption)
+}
+
+// SameConnectionSettings reports whether two profiles connect the same way:
+// same server, user, database, SSL mode and options. Name, folder and
+// environment are not compared.
+func (p ConnProfile) SameConnectionSettings(other ConnProfile) bool {
+	if p.Kind != other.Kind || p.Host != other.Host || p.Port != other.Port ||
+		p.User != other.User || p.Database != other.Database || p.SSLMode != other.SSLMode ||
+		len(p.Options) != len(other.Options) {
+		return false
+	}
+	for key, value := range p.Options {
+		if otherValue, ok := other.Options[key]; !ok || otherValue != value {
+			return false
+		}
+	}
+	return true
+}
+
 // Password returns the password carried in the profile's options, if any.
 func (p ConnProfile) Password() string {
 	return p.Options[PasswordOption]
@@ -63,9 +99,13 @@ func (p ConnProfile) WithPassword(password string) ConnProfile {
 // WithoutPassword returns a copy of the profile with no password in its
 // options. The Options map is copied, so the receiver is never modified.
 func (p ConnProfile) WithoutPassword() ConnProfile {
+	return p.withoutOption(PasswordOption)
+}
+
+func (p ConnProfile) withoutOption(name string) ConnProfile {
 	options := make(map[string]string, len(p.Options))
 	for key, value := range p.Options {
-		if key != PasswordOption {
+		if key != name {
 			options[key] = value
 		}
 	}

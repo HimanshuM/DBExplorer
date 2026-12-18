@@ -82,9 +82,12 @@ func buildAPIs(app *App) (*api.ConnectionAPI, *api.QueryAPI, *api.ExplorerAPI, *
 		log.Printf("moved %d saved passwords from the profile file to the keyring", migrated)
 	}
 
-	connectionService := service.NewConnectionServiceWithStore(registry, profiles, profileStore).WithSecretStore(secretStore)
 	queryService := service.NewQueryService(registry, profiles)
 	explorerService := service.NewExplorerService(registry, profiles)
+	connectionService := service.NewConnectionServiceWithStore(registry, profiles, profileStore).
+		WithSecretStore(secretStore).
+		AddListener(queryService).
+		AddListener(explorerService)
 	scriptStore := service.NewScriptStore(scriptWorkspacePath(), scriptDefaultDir())
 
 	return api.NewConnectionAPI(connectionService), api.NewQueryAPI(queryService), api.NewExplorerAPI(explorerService), api.NewScriptAPI(scriptStore, app.context)

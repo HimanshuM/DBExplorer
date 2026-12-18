@@ -17,6 +17,7 @@ type ConnectionService struct {
 	profiles     map[domain.ConnProfileID]domain.ConnProfile
 	profileStore ProfileStore
 	secretStore  secrets.Store
+	listeners    []ProfileListener
 	mu           sync.RWMutex
 }
 
@@ -65,26 +66,60 @@ func (s *ConnectionService) GetProfile(ctx context.Context, id domain.ConnProfil
 	return profile, nil
 }
 
+// AddListener registers l to be told about every saved or deleted profile.
+func (s *ConnectionService) AddListener(l ProfileListener) *ConnectionService {
+	s.listeners = append(s.listeners, l)
+	return s
+}
+
 func (s *ConnectionService) SaveProfile(ctx context.Context, profile domain.ConnProfile) error {
 	if profile.Kind == "" {
 		return fmt.Errorf("profile kind cannot be empty")
 	}
 
-	// A blank password means "keep the saved one": the keyring entry is left alone.
-	if password := profile.Password(); password != "" && s.secretStore != nil {
-		if err := s.secretStore.Set(string(profile.ID), password); err != nil {
-			// No usable keyring (e.g. a headless session): fall back to the
-			// profile file rather than losing the password.
-			log.Printf("keyring unavailable, keeping password for profile %q in the profile file: %v", profile.ID, err)
-		} else {
-			profile = profile.WithoutPassword()
+	clearPassword := profile.ClearsPassword()
+	profile = profile.WithoutClearPassword()
+	newPassword := profile.Password()
+
+	s.mu.RLock()
+	previous, existed := s.profiles[profile.ID]
+	s.mu.RUnlock()
+
+	switch {
+	case clearPassword:
+		profile = profile.WithoutPassword()
+		if s.secretStore != nil {
+			if err := s.secretStore.Delete(string(profile.ID)); err != nil {
+				return fmt.Errorf("remove saved password from keyring: %w", err)
+			}
 		}
+	case newPassword != "":
+		if s.secretStore != nil {
+			if err := s.secretStore.Set(string(profile.ID), newPassword); err != nil {
+				// No usable keyring (e.g. a headless session): fall back to the
+				// profile file rather than losing the password.
+				log.Printf("keyring unavailable, keeping password for profile %q in the profile file: %v", profile.ID, err)
+			} else {
+				profile = profile.WithoutPassword()
+			}
+		}
+	case existed && previous.Password() != "":
+		// A blank password means "keep the saved one". Usually it is in the
+		// keyring and nothing needs doing; a password kept in the profile file
+		// (no keyring) is carried over.
+		profile = profile.WithPassword(previous.Password())
 	}
+
+	reconnect := !existed || clearPassword || newPassword != "" || !previous.SameConnectionSettings(profile)
 
 	s.mu.Lock()
 	s.profiles[profile.ID] = profile
 	profiles := s.snapshotProfilesLocked()
 	s.mu.Unlock()
+
+	for _, listener := range s.listeners {
+		listener.ProfileSaved(profile, reconnect)
+	}
 
 	if s.profileStore != nil {
 		if err := s.profileStore.SaveProfiles(ctx, profiles); err != nil {
@@ -103,6 +138,10 @@ func (s *ConnectionService) DeleteProfile(ctx context.Context, profileID domain.
 	delete(s.profiles, profileID)
 	profiles := s.snapshotProfilesLocked()
 	s.mu.Unlock()
+
+	for _, listener := range s.listeners {
+		listener.ProfileDeleted(profileID)
+	}
 
 	if s.profileStore != nil {
 		if err := s.profileStore.SaveProfiles(ctx, profiles); err != nil {
@@ -133,8 +172,14 @@ func (s *ConnectionService) TestConnectionProfile(ctx context.Context, profile d
 	}
 
 	// For a saved profile edited in the form with the password left blank, the
-	// factory falls back to the password saved in the keyring.
-	return factory.TestConnection(ctx, profile, domain.SecretRef{KeyringKey: string(profile.ID)})
+	// factory falls back to the password saved in the keyring, unless the form
+	// asks for the saved password to be removed.
+	secret := domain.SecretRef{KeyringKey: string(profile.ID)}
+	if profile.ClearsPassword() {
+		profile = profile.WithoutClearPassword().WithoutPassword()
+		secret = domain.SecretRef{}
+	}
+	return factory.TestConnection(ctx, profile, secret)
 }
 
 func (s *ConnectionService) snapshotProfilesLocked() []domain.ConnProfile {

@@ -125,6 +125,7 @@ func (c *fakeDriverConn) Explorer() driver.Explorer {
 type fakeDriverFactory struct {
 	kind   domain.ConnectionKind
 	openFn func(context.Context, domain.ConnProfile, domain.SecretRef) (driver.DriverConn, error)
+	testFn func(context.Context, domain.ConnProfile, domain.SecretRef) (domain.ConnectionTestResult, error)
 }
 
 func (f *fakeDriverFactory) Kind() domain.ConnectionKind {
@@ -146,7 +147,10 @@ func (f *fakeDriverFactory) Open(ctx context.Context, profile domain.ConnProfile
 	return nil, nil
 }
 
-func (f *fakeDriverFactory) TestConnection(context.Context, domain.ConnProfile, domain.SecretRef) (domain.ConnectionTestResult, error) {
+func (f *fakeDriverFactory) TestConnection(ctx context.Context, profile domain.ConnProfile, secret domain.SecretRef) (domain.ConnectionTestResult, error) {
+	if f.testFn != nil {
+		return f.testFn(ctx, profile, secret)
+	}
 	return domain.ConnectionTestResult{}, nil
 }
 

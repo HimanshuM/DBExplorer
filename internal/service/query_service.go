@@ -3,59 +3,37 @@ package service
 import (
 	"context"
 	"fmt"
-	"sync"
 
 	"dbx/internal/domain"
 	"dbx/internal/driver"
 )
 
 type QueryService struct {
-	registry *driver.Registry
-	profiles map[domain.ConnProfileID]domain.ConnProfile
-	conns    map[domain.ConnProfileID]driver.DriverConn
-	mu       sync.RWMutex
+	*connCache
 }
 
 func NewQueryService(registry *driver.Registry, profiles map[domain.ConnProfileID]domain.ConnProfile) *QueryService {
-	return &QueryService{registry: registry, profiles: profiles, conns: make(map[domain.ConnProfileID]driver.DriverConn)}
+	return &QueryService{connCache: newConnCache(registry, profiles, true)}
 }
 
-func (s *QueryService) getOrOpenConn(ctx context.Context, profileID domain.ConnProfileID) (driver.DriverConn, domain.ConnProfile, error) {
-	s.mu.RLock()
-	if conn, ok := s.conns[profileID]; ok {
-		profile, okp := s.profiles[profileID]
-		s.mu.RUnlock()
-		if !okp {
-			return nil, domain.ConnProfile{}, fmt.Errorf("profile %q not found", profileID)
-		}
-		return conn, profile, nil
-	}
-	profile, ok := s.profiles[profileID]
-	s.mu.RUnlock()
-	if !ok {
-		return nil, domain.ConnProfile{}, fmt.Errorf("profile %q not found", profileID)
-	}
-
-	factory, ok := s.registry.Get(profile.Kind)
-	if !ok {
-		return nil, domain.ConnProfile{}, fmt.Errorf("no driver registered for kind %q", profile.Kind)
-	}
-
-	conn, err := factory.Open(ctx, profile, domain.SecretRef{KeyringKey: string(profile.ID)})
+// connForJob returns the connection that ran jobID: the profile's current
+// connection, or one it replaced when the profile was edited after the job
+// started. If no connection knows the job, the current one is returned so the
+// caller gets its "not found" error.
+func (s *QueryService) connForJob(ctx context.Context, profileID domain.ConnProfileID, jobID domain.JobID) (driver.DriverConn, error) {
+	conn, _, err := s.getOrOpenConn(ctx, profileID)
 	if err != nil {
-		return nil, domain.ConnProfile{}, fmt.Errorf("open connection for profile %q: %w", profileID, err)
+		return nil, err
 	}
-
-	s.mu.Lock()
-	if existing, exists := s.conns[profileID]; exists {
-		s.mu.Unlock()
-		_ = conn.Close()
-		return existing, profile, nil
+	if _, err := conn.QueryRunner().GetJob(ctx, jobID); err == nil {
+		return conn, nil
 	}
-	s.conns[profileID] = conn
-	s.mu.Unlock()
-
-	return conn, profile, nil
+	for _, old := range s.retiredConns(profileID) {
+		if _, err := old.QueryRunner().GetJob(ctx, jobID); err == nil {
+			return old, nil
+		}
+	}
+	return conn, nil
 }
 
 func (s *QueryService) RunQuery(ctx context.Context, req domain.RunQueryRequest) (domain.RunQueryResponse, error) {
@@ -73,7 +51,7 @@ func (s *QueryService) RunQuery(ctx context.Context, req domain.RunQueryRequest)
 }
 
 func (s *QueryService) GetJob(ctx context.Context, profileID domain.ConnProfileID, jobID domain.JobID) (domain.JobSummary, error) {
-	conn, _, err := s.getOrOpenConn(ctx, profileID)
+	conn, err := s.connForJob(ctx, profileID, jobID)
 	if err != nil {
 		return domain.JobSummary{}, err
 	}
@@ -81,7 +59,7 @@ func (s *QueryService) GetJob(ctx context.Context, profileID domain.ConnProfileI
 }
 
 func (s *QueryService) GetResultSchema(ctx context.Context, profileID domain.ConnProfileID, req domain.GetResultSchemaRequest) (domain.ResultSchema, error) {
-	conn, _, err := s.getOrOpenConn(ctx, profileID)
+	conn, err := s.connForJob(ctx, profileID, req.JobID)
 	if err != nil {
 		return domain.ResultSchema{}, err
 	}
@@ -89,7 +67,7 @@ func (s *QueryService) GetResultSchema(ctx context.Context, profileID domain.Con
 }
 
 func (s *QueryService) GetRows(ctx context.Context, profileID domain.ConnProfileID, req domain.GetRowsRequest) (domain.GetRowsResponse, error) {
-	conn, _, err := s.getOrOpenConn(ctx, profileID)
+	conn, err := s.connForJob(ctx, profileID, req.JobID)
 	if err != nil {
 		return domain.GetRowsResponse{}, err
 	}
@@ -97,7 +75,7 @@ func (s *QueryService) GetRows(ctx context.Context, profileID domain.ConnProfile
 }
 
 func (s *QueryService) CancelJob(ctx context.Context, profileID domain.ConnProfileID, jobID domain.JobID) error {
-	conn, _, err := s.getOrOpenConn(ctx, profileID)
+	conn, err := s.connForJob(ctx, profileID, jobID)
 	if err != nil {
 		return err
 	}
@@ -143,7 +121,7 @@ func (s *QueryService) cancelUniqueLiveJob(ctx context.Context, requestedProfile
 }
 
 func (s *QueryService) DisposeJob(ctx context.Context, profileID domain.ConnProfileID, jobID domain.JobID) error {
-	conn, _, err := s.getOrOpenConn(ctx, profileID)
+	conn, err := s.connForJob(ctx, profileID, jobID)
 	if err != nil {
 		return err
 	}

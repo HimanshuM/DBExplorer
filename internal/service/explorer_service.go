@@ -2,60 +2,17 @@ package service
 
 import (
 	"context"
-	"fmt"
-	"sync"
 
 	"dbx/internal/domain"
 	"dbx/internal/driver"
 )
 
 type ExplorerService struct {
-	registry *driver.Registry
-	profiles map[domain.ConnProfileID]domain.ConnProfile
-	conns    map[domain.ConnProfileID]driver.DriverConn
-	mu       sync.RWMutex
+	*connCache
 }
 
 func NewExplorerService(registry *driver.Registry, profiles map[domain.ConnProfileID]domain.ConnProfile) *ExplorerService {
-	return &ExplorerService{registry: registry, profiles: profiles, conns: make(map[domain.ConnProfileID]driver.DriverConn)}
-}
-
-func (s *ExplorerService) getOrOpenConn(ctx context.Context, profileID domain.ConnProfileID) (driver.DriverConn, domain.ConnProfile, error) {
-	s.mu.RLock()
-	if conn, ok := s.conns[profileID]; ok {
-		profile, okp := s.profiles[profileID]
-		s.mu.RUnlock()
-		if !okp {
-			return nil, domain.ConnProfile{}, fmt.Errorf("profile %q not found", profileID)
-		}
-		return conn, profile, nil
-	}
-	profile, ok := s.profiles[profileID]
-	s.mu.RUnlock()
-	if !ok {
-		return nil, domain.ConnProfile{}, fmt.Errorf("profile %q not found", profileID)
-	}
-
-	factory, ok := s.registry.Get(profile.Kind)
-	if !ok {
-		return nil, domain.ConnProfile{}, fmt.Errorf("no driver registered for kind %q", profile.Kind)
-	}
-
-	conn, err := factory.Open(ctx, profile, domain.SecretRef{KeyringKey: string(profile.ID)})
-	if err != nil {
-		return nil, domain.ConnProfile{}, fmt.Errorf("open connection for profile %q: %w", profileID, err)
-	}
-
-	s.mu.Lock()
-	if existing, exists := s.conns[profileID]; exists {
-		s.mu.Unlock()
-		_ = conn.Close()
-		return existing, profile, nil
-	}
-	s.conns[profileID] = conn
-	s.mu.Unlock()
-
-	return conn, profile, nil
+	return &ExplorerService{connCache: newConnCache(registry, profiles, false)}
 }
 
 func (s *ExplorerService) ListDatabases(ctx context.Context, profileID domain.ConnProfileID) ([]domain.ExplorerDatabase, error) {
