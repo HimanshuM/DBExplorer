@@ -52,6 +52,7 @@
     },
     ExplorerAPI: {
       ListDatabases: () => [{ name: 'postgres' }],
+      ServerInfo: () => ({ version: 'PostgreSQL 16.4', user: 'postgres' }),
       ListSchemas: () => [{ name: 'public' }],
       ListSchemaObjects: () => [],
     },
