@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/jackc/pgx/v5/pgtype"
 	"reflect"
 	"strings"
 	"sync"
@@ -708,5 +709,34 @@ func TestCancelAndDisposeRace(t *testing.T) {
 	qr.finishWithError(job, domain.JobCanceled, &domain.JobError{Code: "query_canceled", Message: "canceled"})
 	if err := qr.DisposeJob(context.Background(), job.id); err != nil {
 		t.Fatalf("expected DisposeJob to succeed once the job is terminal, got %v", err)
+	}
+}
+
+func TestNormalizeTemporalValues(t *testing.T) {
+	ist := time.FixedZone("IST", 5*3600+1800)
+	tests := []struct {
+		name     string
+		value    any
+		typeName string
+		want     any
+	}{
+		{"date", time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC), "date", "2026-12-18"},
+		{"timestamp drops the zone", time.Date(2026, 12, 18, 16, 12, 18, 144300000, time.UTC), "timestamp", "2026-12-18T16:12:18.1443"},
+		{"timestamp without fraction", time.Date(2026, 12, 18, 16, 12, 18, 0, time.UTC), "timestamp", "2026-12-18T16:12:18"},
+		{"timestamptz keeps the offset", time.Date(2026, 12, 18, 16, 12, 18, 144300000, ist), "timestamptz", "2026-12-18T16:12:18.1443+05:30"},
+		{"timestamptz in UTC", time.Date(2026, 12, 18, 16, 12, 18, 0, time.UTC), "timestamptz", "2026-12-18T16:12:18+00:00"},
+		{"infinity", pgtype.Infinity, "timestamp", "infinity"},
+		{"-infinity", pgtype.NegativeInfinity, "date", "-infinity"},
+		{"time", pgtype.Time{Microseconds: 58338250000, Valid: true}, "time", "16:12:18.25"},
+		{"time null", pgtype.Time{}, "time", nil},
+		{"interval", pgtype.Interval{Months: 14, Days: 3, Microseconds: 14706500000, Valid: true}, "interval", "1 year 2 mons 3 days 04:05:06.5"},
+		{"interval days only", pgtype.Interval{Days: 1, Valid: true}, "interval", "1 day"},
+		{"interval zero", pgtype.Interval{Valid: true}, "interval", "00:00:00"},
+		{"interval negative", pgtype.Interval{Microseconds: -1000000, Valid: true}, "interval", "-00:00:01"},
+	}
+	for _, test := range tests {
+		if got := normalizeValue(test.value, test.typeName); got != test.want {
+			t.Errorf("%s: got %#v, want %#v", test.name, got, test.want)
+		}
 	}
 }

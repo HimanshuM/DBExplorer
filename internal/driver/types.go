@@ -64,6 +64,11 @@ type DryRunner interface {
 	DryRun(ctx context.Context, database string, statements []string) ([]domain.DryRunResult, error)
 }
 
+// ServerInfoProvider is implemented by explorers that can describe their server.
+type ServerInfoProvider interface {
+	ServerInfo(ctx context.Context) (domain.ServerInfo, error)
+}
+
 type Explorer interface {
 	ListDatabases(ctx context.Context) ([]domain.ExplorerDatabase, error)
 	ListSchemas(ctx context.Context, database string) ([]domain.ExplorerSchema, error)

@@ -144,3 +144,41 @@ func TestExplorerServiceDelegatesToDriverExplorer(t *testing.T) {
 		t.Fatalf("unexpected object info: %+v", objectInfo)
 	}
 }
+
+type serverInfoExplorer struct {
+	fakeExplorer
+	info domain.ServerInfo
+}
+
+func (e *serverInfoExplorer) ServerInfo(context.Context) (domain.ServerInfo, error) {
+	return e.info, nil
+}
+
+func TestExplorerServiceServerInfo(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		explorer driver.Explorer
+		want     domain.ServerInfo
+	}{
+		{"driver reports it", &serverInfoExplorer{info: domain.ServerInfo{Version: "PostgreSQL 16.4", User: "app"}}, domain.ServerInfo{Version: "PostgreSQL 16.4", User: "app"}},
+		{"driver can't tell", &fakeExplorer{}, domain.ServerInfo{}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			registry := driver.NewRegistry()
+			explorer := test.explorer
+			if err := registry.Register(&fakeDriverFactory{
+				kind: domain.ConnectionKindPostgres,
+				openFn: func(context.Context, domain.ConnProfile, domain.SecretRef) (driver.DriverConn, error) {
+					return &fakeDriverConn{explorer: explorer}, nil
+				},
+			}); err != nil {
+				t.Fatalf("register factory: %v", err)
+			}
+			service := NewExplorerService(registry, map[domain.ConnProfileID]domain.ConnProfile{"p1": postgresProfile("p1", "")})
+			got, err := service.ServerInfo(context.Background(), "p1")
+			if err != nil || got != test.want {
+				t.Fatalf("got %+v, %v; want %+v", got, err, test.want)
+			}
+		})
+	}
+}

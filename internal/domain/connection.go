@@ -29,6 +29,14 @@ func (p ConnProfile) EffectiveEnvironment() Environment {
 	return EnvironmentDev
 }
 
+// ServerInfo describes the server behind a connection, for display.
+type ServerInfo struct {
+	// Product and version as the server reports them, e.g. "PostgreSQL 16.4".
+	Version string `json:"version"`
+	// The role the session is logged in as.
+	User string `json:"user"`
+}
+
 type ConnectionTestResult struct {
 	OK      bool   `json:"ok"`
 	Message string `json:"message"`

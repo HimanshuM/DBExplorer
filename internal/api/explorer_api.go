@@ -19,6 +19,10 @@ func (a *ExplorerAPI) ListDatabases(profileID domain.ConnProfileID) ([]domain.Ex
 	return a.service.ListDatabases(context.Background(), profileID)
 }
 
+func (a *ExplorerAPI) ServerInfo(profileID domain.ConnProfileID) (domain.ServerInfo, error) {
+	return a.service.ServerInfo(context.Background(), profileID)
+}
+
 func (a *ExplorerAPI) ListSchemas(profileID domain.ConnProfileID, database string) ([]domain.ExplorerSchema, error) {
 	return a.service.ListSchemas(context.Background(), profileID, database)
 }

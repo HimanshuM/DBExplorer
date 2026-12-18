@@ -21,3 +21,7 @@ export function ListSchemaObjects(arg1, arg2, arg3) {
 export function ListSchemas(arg1, arg2) {
   return window['go']['api']['ExplorerAPI']['ListSchemas'](arg1, arg2);
 }
+
+export function ServerInfo(arg1) {
+  return window['go']['api']['ExplorerAPI']['ServerInfo'](arg1);
+}

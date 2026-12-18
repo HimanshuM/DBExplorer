@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"dbx/internal/domain"
@@ -39,4 +40,19 @@ func TestFactoryTestConnectionFailsWithWrongPassword(t *testing.T) {
 		t.Fatalf("expected connection test to fail, got %+v", result)
 	}
 	requireContains(t, result.Message, "connect failed")
+}
+
+func TestExplorerServerInfo(t *testing.T) {
+	env := startTestPostgres(t)
+
+	info, err := NewExplorer(env.Profile).ServerInfo(context.Background())
+	if err != nil {
+		t.Fatalf("ServerInfo returned error: %v", err)
+	}
+	if !strings.HasPrefix(info.Version, "PostgreSQL ") || strings.Contains(info.Version, "(") {
+		t.Fatalf("unexpected version %q", info.Version)
+	}
+	if info.User != env.Profile.User {
+		t.Fatalf("expected user %q, got %q", env.Profile.User, info.User)
+	}
 }

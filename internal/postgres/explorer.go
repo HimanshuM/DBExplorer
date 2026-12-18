@@ -49,6 +49,27 @@ order by datname`)
 	return databases, nil
 }
 
+// ServerInfo reports the server's version and the role the session uses.
+func (e *Explorer) ServerInfo(ctx context.Context) (domain.ServerInfo, error) {
+	conn, err := e.open(ctx, e.profile.Database)
+	if err != nil {
+		return domain.ServerInfo{}, err
+	}
+	defer conn.Close(ctx)
+
+	var info domain.ServerInfo
+	var version string
+	if err := conn.QueryRow(ctx, `select current_setting('server_version'), current_user`).Scan(&version, &info.User); err != nil {
+		return domain.ServerInfo{}, fmt.Errorf("read postgres server info: %w", err)
+	}
+	// server_version can carry a distribution suffix, e.g. "16.4 (Debian 16.4-1.pgdg120+1)".
+	if short, _, found := strings.Cut(version, " "); found {
+		version = short
+	}
+	info.Version = "PostgreSQL " + version
+	return info, nil
+}
+
 func (e *Explorer) ListSchemas(ctx context.Context, database string) ([]domain.ExplorerSchema, error) {
 	conn, err := e.open(ctx, database)
 	if err != nil {

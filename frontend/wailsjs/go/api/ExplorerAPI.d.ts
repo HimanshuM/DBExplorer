@@ -11,3 +11,5 @@ export function ListDatabases(arg1:domain.ConnProfileID):Promise<Array<domain.Ex
 export function ListSchemaObjects(arg1:domain.ConnProfileID,arg2:string,arg3:string):Promise<Array<domain.ExplorerObject>>;
 
 export function ListSchemas(arg1:domain.ConnProfileID,arg2:string):Promise<Array<domain.ExplorerSchema>>;
+
+export function ServerInfo(arg1:domain.ConnProfileID):Promise<domain.ServerInfo>;

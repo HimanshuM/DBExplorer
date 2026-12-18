@@ -13,6 +13,7 @@ import (
 	"dbx/internal/driver"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const (
@@ -642,7 +643,7 @@ func categoryForType(dbTypeName string) string {
 		return "bool"
 	case "json", "jsonb":
 		return "json"
-	case "date", "timestamp", "timestamptz", "time":
+	case "date", "timestamp", "timestamptz":
 		return "datetime"
 	case "bytea":
 		return "binary"
@@ -697,7 +698,28 @@ func normalizeRow(row []any, typeNames []string) []any {
 }
 
 func normalizeValue(value any, dbTypeName string) any {
-	if strings.ToLower(dbTypeName) != "uuid" {
+	typeName := strings.ToLower(dbTypeName)
+	switch v := value.(type) {
+	case time.Time:
+		return formatTimeValue(v, typeName)
+	case pgtype.InfinityModifier:
+		if v == pgtype.NegativeInfinity {
+			return "-infinity"
+		}
+		return "infinity"
+	case pgtype.Time:
+		if !v.Valid {
+			return nil
+		}
+		return formatTimeOfDay(v.Microseconds)
+	case pgtype.Interval:
+		if !v.Valid {
+			return nil
+		}
+		return formatInterval(v)
+	}
+
+	if typeName != "uuid" {
 		return value
 	}
 
@@ -712,6 +734,69 @@ func normalizeValue(value any, dbTypeName string) any {
 	default:
 		return value
 	}
+}
+
+// formatTimeValue renders dates and timestamps as ISO 8601 text that every
+// browser engine parses (the grid sorts and filters date columns): a date
+// without a time, a timestamp without a zone (Postgres stores none), and a
+// timestamptz with the offset of the zone it was read in.
+func formatTimeValue(value time.Time, typeName string) string {
+	switch typeName {
+	case "date":
+		return value.Format("2006-01-02")
+	case "timestamp":
+		return value.Format("2006-01-02T15:04:05.999999")
+	default:
+		return value.Format("2006-01-02T15:04:05.999999-07:00")
+	}
+}
+
+// formatTimeOfDay renders a time of day like Postgres: HH:MM:SS with the
+// fraction only when there is one.
+func formatTimeOfDay(microseconds int64) string {
+	seconds := microseconds / 1_000_000
+	text := fmt.Sprintf("%02d:%02d:%02d", seconds/3600, seconds/60%60, seconds%60)
+	return text + fraction(microseconds%1_000_000)
+}
+
+// formatInterval renders an interval in Postgres's default output style, e.g.
+// "1 year 2 mons 3 days 04:05:06.5" or "-00:00:01".
+func formatInterval(value pgtype.Interval) string {
+	var parts []string
+	years, months := value.Months/12, value.Months%12
+	if years != 0 {
+		parts = append(parts, plural(int64(years), "year", "years"))
+	}
+	if months != 0 {
+		parts = append(parts, plural(int64(months), "mon", "mons"))
+	}
+	if value.Days != 0 {
+		parts = append(parts, plural(int64(value.Days), "day", "days"))
+	}
+	if value.Microseconds != 0 || len(parts) == 0 {
+		micros := value.Microseconds
+		sign := ""
+		if micros < 0 {
+			sign = "-"
+			micros = -micros
+		}
+		parts = append(parts, sign+formatTimeOfDay(micros))
+	}
+	return strings.Join(parts, " ")
+}
+
+func plural(n int64, one, many string) string {
+	if n == 1 || n == -1 {
+		return fmt.Sprintf("%d %s", n, one)
+	}
+	return fmt.Sprintf("%d %s", n, many)
+}
+
+func fraction(microseconds int64) string {
+	if microseconds == 0 {
+		return ""
+	}
+	return "." + strings.TrimRight(fmt.Sprintf("%06d", microseconds), "0")
 }
 
 func formatUUIDBytes(value []byte) string {
