@@ -30,7 +30,7 @@ export function EnvironmentBadge({ environment, compact = false }: { environment
   }
   return (
     <span className={`env-badge ${environment}${compact ? ' compact' : ''}`} title={`${environmentLabel(environment)} connection`}>
-      {compact ? environmentLabel(environment).slice(0, 1) : environmentLabel(environment)}
+      {environmentLabel(environment)}
     </span>
   );
 }

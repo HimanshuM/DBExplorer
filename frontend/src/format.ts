@@ -4,6 +4,11 @@ export function quoteIdentifier(identifier: string) {
   return `"${identifier.replace(/"/g, '""')}"`;
 }
 
+/** Quotes an identifier only when it needs it (not a plain lower-case name). */
+export function sqlName(identifier: string) {
+  return /^[a-z_][a-z0-9_$]*$/.test(identifier) ? identifier : quoteIdentifier(identifier);
+}
+
 export function jobStatusError(job: domain.JobSummary) {
   return job.error?.message || `Job ${job.status}.`;
 }

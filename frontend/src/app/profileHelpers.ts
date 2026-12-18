@@ -21,6 +21,7 @@ export function profileToForm(profile: domain.ConnProfile): ProfileFormState {
     port: String(profile.port || ''),
     user: profile.user,
     password: profile.options?.password ?? '',
+    clearPassword: false,
     database: profile.database,
     sslMode: profile.sslMode || 'disable',
     environment: profileEnvironment(profile),

@@ -9,7 +9,10 @@
 //   sql <text>            replace the editor text and run it (Ctrl+Enter), wait for the grid
 //   type <text>           replace the editor text without running it (then e.g. press Control+Enter)
 //   shot <name>           screenshot -> $SHOTS/<name>.png (default /tmp/dbexplorer-shots)
-//   click <text>          click the first element whose text is exactly <text> (inside an open dialog first)
+//   click <text>          click the first element whose text is exactly <text>, else whose title or
+//                         aria-label is <text> (inside an open dialog first)
+//   rclick <text>         right-click the first element whose text is exactly <text> (context menus)
+//   fill <label> <value>  type <value> into the form field labelled <label>, e.g. fill Password secret
 //   press <key>           keyboard press, e.g. Escape, Control+Enter
 //   scroll <dy>           mouse-wheel over the results grid
 //   wait <ms>             sleep
@@ -110,8 +113,23 @@ try {
         // With a dialog open, look inside it first (the toolbar also has a "Cancel").
         const dialog = page.locator('[role=alertdialog]');
         const scope = (await dialog.count()) > 0 ? dialog.first() : page;
-        await scope.getByText(arg(), { exact: true }).first().click({ timeout: 5000 });
+        const text = arg();
+        // Exact text first; icon buttons only have a title or aria-label.
+        const byText = scope.getByText(text, { exact: true });
+        const target = (await byText.count()) > 0
+          ? byText.first()
+          : scope.locator(`[title="${text}"], [aria-label="${text}"]`).first();
+        await target.click({ timeout: 5000 });
         await page.waitForTimeout(400);
+        break;
+      }
+      case 'rclick':
+        await page.getByText(arg(), { exact: true }).first().click({ button: 'right', timeout: 5000 });
+        await page.waitForTimeout(300);
+        break;
+      case 'fill': {
+        const label = arg();
+        await page.getByLabel(label, { exact: true }).first().fill(arg(), { timeout: 5000 });
         break;
       }
       case 'press':

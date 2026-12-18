@@ -7,7 +7,7 @@ export type DatabaseOptionsState = {
 export type ToastState = {
   id: number;
   message: string;
-  kind: 'error';
+  kind: 'error' | 'info';
 } | null;
 
 export function uniqueStrings(values: string[]) {

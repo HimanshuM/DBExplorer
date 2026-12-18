@@ -45,6 +45,8 @@ REAL=1 CONNECTION="Grid Test" npx -y -p playwright@1.62.1 node .claude/skills/ru
   connect sql "select * from customers order by id" shot real-results
 ```
 
+To edit a connection, open its context menu and use the dialog: `rclick "Grid Test" click "Edit connection…" fill Password <new> click Save`. The menu labels end in a real ellipsis (`…`), not three dots.
+
 The first build takes a few minutes. On startup the app moves the profile's plaintext password into the OS keyring (service `db-explorer`, key = profile ID), and the log says `moved 1 saved passwords from the profile file to the keyring`. `wails dev` also opens a desktop window if a display is available.
 
 To stop everything and delete the test keyring entry:
@@ -62,6 +64,23 @@ func main() { _ = secrets.NewKeyringStore("db-explorer").Delete("dbexplorer-run-
 GO
 GOTOOLCHAIN=go1.26.2 go run ./cmd/zz_kclean; rm -rf cmd/zz_kclean
 ```
+
+### When the user's own `wails dev` is already running
+
+`wails dev` needs ports 5177 and 34115, and it rebuilds `build/bin/DBExplorer-dev-linux-amd64`, which the user's instance is running. If `lsof -nP -iTCP:5177 -iTCP:34115 -sTCP:LISTEN` shows those ports taken, leave that instance alone: it uses the user's real profiles. Run a second instance from a dev-mode binary in a scratch directory instead:
+
+```bash
+GOTOOLCHAIN=go1.26.2 go build -tags dev,webkit2_41 -o $S/dbx-dev .     # ~15 s
+(cd frontend && nohup npx vite --port 5178 --strictPort > $S/vite.log 2>&1 & echo $! > $S/vite.pid)
+timeout 30 bash -c 'until curl -sf http://localhost:5178 >/dev/null; do sleep 1; done'
+nohup broadwayd :7 > $S/broadway.log 2>&1 & echo $! > $S/broadway.pid   # off-screen GTK display
+GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 XDG_CONFIG_HOME=$S/config devserver=127.0.0.1:34116 frontenddevserverurl=http://localhost:5178 nohup $S/dbx-dev > $S/app.log 2>&1 &
+echo $! > $S/app.pid
+REAL=1 URL=http://localhost:34116 CONNECTION="Grid Test" npx -y -p playwright@1.62.1 node .claude/skills/run-dbexplorer/driver.mjs connect sql "select 1" shot second-instance
+kill $(cat $S/app.pid) $(cat $S/vite.pid) $(cat $S/broadway.pid)
+```
+
+`GDK_BACKEND=broadway` keeps the app's window off the user's desktop (`broadwayd` ships with GTK 3). Without it the window opens on their screen, and if they close it the app exits and the driver fails with `ERR_CONNECTION_REFUSED`. The same applies to `wails dev`. The binary has no rebuild-on-change, so rebuild it after Go edits. Frontend edits are picked up by its Vite.
 
 ## Run (agent path, stub backend)
 
@@ -92,7 +111,9 @@ npx -y -p playwright@1.62.1 node .claude/skills/run-dbexplorer/driver.mjs \
 | `sql <text>` | replace the editor text, run it (Ctrl+Enter), wait for the grid |
 | `type <text>` | replace the editor text without running it. Follow with `press Control+Enter` when the run may stop at the confirmation dialog |
 | `shot <name>` | screenshot to `$SHOTS/<name>.png` (default `/tmp/dbexplorer-shots`) |
-| `click <text>` | click the first element with exactly that text, such as a column header. With a dialog open, it looks inside the dialog first |
+| `click <text>` | click the first element with exactly that text, such as a column header, or else the first with that `title`/`aria-label` (icon buttons such as `Edit connection`). With a dialog open, it looks inside the dialog first |
+| `rclick <text>` | right-click the first element with exactly that text, e.g. a tree node to open its context menu |
+| `fill <label> <value>` | type into the form field with that label, e.g. `fill Password secret` |
 | `press <key>` | key press, e.g. `Escape` |
 | `scroll <dy>` | mouse-wheel over the results region |
 | `wait <ms>` | sleep |

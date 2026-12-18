@@ -10,17 +10,22 @@ import {
 import Editor, { type BeforeMount, type OnMount } from '@monaco-editor/react';
 import {
   ChevronsDownUp,
+  LoaderCircle,
   Copy,
   FileCode2,
   Lock,
   LockOpen,
+  PanelTop,
+  Plug,
   Pencil,
   Minus,
   Play,
   Plus,
+  RefreshCw,
   Save,
   Search,
   Square,
+  SquarePen,
   Trash2,
   X,
 } from 'lucide-react';
@@ -61,7 +66,10 @@ import {
   WindowMinimise,
   WindowToggleMaximise,
 } from '../wailsjs/runtime/runtime';
-import { ConnectionForm, buildProfile, defaultProfileForm } from './connectionForm';
+import { ConnectionDialog, buildProfile, defaultProfileForm, type ConnectionTestState } from './connectionForm';
+import { ConfirmDialog, type ConfirmRequest } from './components/Dialog';
+import { ContextMenu, type ContextMenuItem, type ContextMenuState } from './components/ContextMenu';
+import { ErrorMessage, describeConnectionError } from './connectionErrors';
 import {
   collapseExplorerNodes,
   ExplorerTree,
@@ -73,7 +81,7 @@ import {
   objectInfoTabID,
   updateExplorerNodeList,
 } from './explorerTree';
-import { formatError, jobStatusError, quoteIdentifier } from './format';
+import { formatError, jobStatusError, quoteIdentifier, sqlName } from './format';
 import { ObjectInfoWorkspace, objectKindLabel, type ObjectLinkTarget } from './objectInfo';
 import { createEditorTab, terminalStatuses } from './queryTabs';
 import { ResultTable, resultLabel } from './resultTable';
@@ -253,6 +261,7 @@ export default function App() {
   const workspaceSaveTimeoutRef = useRef<number | null>(null);
   const scriptAutosaveTimeoutRef = useRef<number | null>(null);
   const selectedProfileIDRef = useRef('');
+  const pendingRunTabIDRef = useRef('');
   const quickOpenInputRef = useRef<HTMLInputElement | null>(null);
   const quickOpenListRef = useRef<HTMLDivElement | null>(null);
   const [tabs, setTabs] = useState<EditorTab[]>(() => [createEditorTab(1)]);
@@ -268,7 +277,12 @@ export default function App() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [testingProfile, setTestingProfile] = useState(false);
   const [deletingProfileID, setDeletingProfileID] = useState('');
-  const [connectionMessage, setConnectionMessage] = useState('');
+  const [connectionTest, setConnectionTest] = useState<ConnectionTestState>(null);
+  const [profileFormError, setProfileFormError] = useState('');
+  const [confirmRequest, setConfirmRequest] = useState<ConfirmRequest | null>(null);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [editorMountCount, setEditorMountCount] = useState(0);
+  const [explorerFilter, setExplorerFilter] = useState('');
   const [toast, setToast] = useState<ToastState>(null);
   const [runConfirmation, setRunConfirmation] = useState<RunConfirmationRequest | null>(null);
   const runConfirmationResolveRef = useRef<((confirmed: boolean) => void) | null>(null);
@@ -903,7 +917,7 @@ export default function App() {
             error: message,
             children: [],
           }));
-          showErrorToast(`Could not set up connection "${profileName}": ${message}`);
+          showErrorToast(`Couldn't connect to "${profileName}". ${describeConnectionError(message) ?? message}`);
           if (activeTab?.profileID === activeProfileID) {
             updateTab(activeTab.id, { profileID: '', database: '' });
           }
@@ -1148,9 +1162,7 @@ export default function App() {
           return;
         }
 
-        if (nextProfiles.length === 0) {
-          setShowProfileForm(true);
-        }
+        void nextProfiles;
       } catch (err) {
         if (!canceled) {
           setGlobalError(formatError(err));
@@ -1369,6 +1381,7 @@ export default function App() {
 
   const handleEditorMount: OnMount = (mountedEditor) => {
     editorRef.current = mountedEditor;
+    setEditorMountCount((count) => count + 1);
     const identifierDecorations = mountedEditor.createDecorationsCollection();
     const refreshIdentifierDecorations = () => {
       const model = mountedEditor.getModel();
@@ -1503,9 +1516,13 @@ export default function App() {
     }));
   }
 
-  function showErrorToast(message: string) {
+  function showToast(message: string, kind: 'error' | 'info') {
     toastCounterRef.current += 1;
-    setToast({ id: toastCounterRef.current, message, kind: 'error' });
+    setToast({ id: toastCounterRef.current, message, kind });
+  }
+
+  function showErrorToast(message: string) {
+    showToast(message, 'error');
   }
 
   function updateObjectTab(
@@ -1794,32 +1811,42 @@ export default function App() {
     setProfileForm((current) => ({ ...current, [field]: value }));
   }
 
-  function handleAddConnection() {
-    setProfileForm({ ...defaultProfileForm });
-    setConnectionMessage('');
-    setShowProfileForm((current) => !current || Boolean(profileForm.id));
+  function openProfileDialog(form: ProfileFormState) {
+    setProfileForm(form);
+    setConnectionTest(null);
+    setProfileFormError('');
+    setShowProfileForm(true);
+  }
+
+  function handleAddConnection(folder = '') {
+    openProfileDialog({ ...defaultProfileForm, folder });
   }
 
   function handleEditProfile(profile: domain.ConnProfile) {
-    setProfileForm(profileToForm(profile));
-    setConnectionMessage('');
-    setShowProfileForm(true);
+    openProfileDialog(profileToForm(profile));
+  }
+
+  function closeProfileDialog() {
+    setShowProfileForm(false);
+    setConnectionTest(null);
+    setProfileFormError('');
   }
 
   async function handleSaveProfile() {
     setSavingProfile(true);
-    setConnectionMessage('');
-    setGlobalError('');
+    setProfileFormError('');
 
     try {
       const profile = buildProfile(profileForm);
       await SaveProfile(profile);
       await refreshProfiles(profile.id);
-      setShowProfileForm(false);
+      closeProfileDialog();
       setProfileForm({ ...defaultProfileForm });
-      setConnectionMessage('Connection saved');
+      showToast(`Saved "${profile.name}"`, 'info');
+      // Settings may have changed: drop what the tree loaded with the old ones.
+      resetExplorerNode(explorerNodeID('profile', profile.id));
     } catch (err) {
-      setGlobalError(formatError(err));
+      setProfileFormError(formatError(err));
     } finally {
       setSavingProfile(false);
     }
@@ -1827,28 +1854,36 @@ export default function App() {
 
   async function handleTestProfile() {
     setTestingProfile(true);
-    setConnectionMessage('');
-    setGlobalError('');
+    setConnectionTest(null);
+    setProfileFormError('');
 
     try {
       const profile = buildProfile(profileForm);
       const testResult = await TestConnectionProfile(profile);
-      setConnectionMessage(testResult.message || (testResult.ok ? 'Connection test passed' : 'Connection test failed'));
+      setConnectionTest({
+        ok: testResult.ok,
+        message: testResult.message || (testResult.ok ? 'Connection works' : 'Connection test failed'),
+      });
     } catch (err) {
-      setGlobalError(formatError(err));
+      setConnectionTest({ ok: false, message: formatError(err) });
     } finally {
       setTestingProfile(false);
     }
   }
 
-  async function handleDeleteProfile(profile: domain.ConnProfile) {
-    if (!window.confirm(`Delete connection "${profile.name || profile.id}"?`)) {
-      return;
-    }
+  function handleDeleteProfile(profile: domain.ConnProfile) {
+    const name = profile.name || profile.id;
+    setConfirmRequest({
+      title: `Delete "${name}"?`,
+      message: 'The connection and its saved password are removed from this app. The database itself is not touched.',
+      confirmLabel: 'Delete',
+      danger: true,
+      onConfirm: () => void deleteProfile(profile),
+    });
+  }
 
+  async function deleteProfile(profile: domain.ConnProfile) {
     setDeletingProfileID(profile.id);
-    setConnectionMessage('');
-    setGlobalError('');
 
     try {
       await DeleteProfile(profile.id);
@@ -1863,12 +1898,12 @@ export default function App() {
         setActiveWorkspaceTabID(activeTabID);
       }
       if (profileForm.id === profile.id) {
-        setShowProfileForm(false);
+        closeProfileDialog();
         setProfileForm({ ...defaultProfileForm });
       }
-      setConnectionMessage('Connection deleted');
+      showToast(`Deleted "${profile.name || profile.id}"`, 'info');
     } catch (err) {
-      setGlobalError(formatError(err));
+      showErrorToast(formatError(err));
     } finally {
       setDeletingProfileID('');
     }
@@ -1889,9 +1924,9 @@ export default function App() {
         folder: nextFolder,
       }));
       await refreshProfiles(profileID);
-      setConnectionMessage(`Moved "${profile.name || profile.id}" to ${nextFolder}`);
+      showToast(`Moved "${profile.name || profile.id}" to ${nextFolder}`, 'info');
     } catch (err) {
-      setGlobalError(formatError(err));
+      showErrorToast(formatError(err));
     }
   }
 
@@ -1909,9 +1944,9 @@ export default function App() {
         folder: '',
       }));
       await refreshProfiles(profileID);
-      setConnectionMessage(`Moved "${profile.name || profile.id}" out of ${profile.folder}`);
+      showToast(`Moved "${profile.name || profile.id}" out of ${profile.folder}`, 'info');
     } catch (err) {
-      setGlobalError(formatError(err));
+      showErrorToast(formatError(err));
     }
   }
 
@@ -2101,6 +2136,19 @@ export default function App() {
   async function handleRunInNewResultTab() {
     await executeQuery(true);
   }
+
+  // "Select first 100 rows" opens a tab and runs it once the editor shows it.
+  useEffect(() => {
+    const pending = pendingRunTabIDRef.current;
+    if (!pending || activeTab?.id !== pending || selectedProfile?.id !== activeTab.profileID) {
+      return;
+    }
+    if (editorRef.current?.getValue() !== activeTab.sql) {
+      return;
+    }
+    pendingRunTabIDRef.current = '';
+    void executeQuery(false);
+  });
 
   handleRunRef.current = () => {
     if (!activeTab?.running) {
@@ -2336,16 +2384,15 @@ export default function App() {
   }
 
   async function toggleExplorerNode(node: ExplorerTreeNode) {
-    if (node.kind === 'folder' || node.kind === 'group') {
+    if (node.kind === 'folder' || node.kind === 'group' || node.loaded) {
       updateExplorerNode(node.id, (current) => ({ ...current, expanded: !current.expanded }));
       return;
     }
+    await loadExplorerNode(node);
+  }
 
-    if (node.loaded) {
-      updateExplorerNode(node.id, (current) => ({ ...current, expanded: !current.expanded }));
-      return;
-    }
-
+  /** Loads (or reloads) a node's children and expands it. */
+  async function loadExplorerNode(node: ExplorerTreeNode) {
     updateExplorerNode(node.id, (current) => ({
       ...current,
       expanded: true,
@@ -2363,16 +2410,121 @@ export default function App() {
         error: '',
       }));
     } catch (err) {
-      const message = formatError(err);
       updateExplorerNode(node.id, (current) => ({
         ...current,
+        children: [],
+        expanded: false,
+        loaded: false,
         loading: false,
-        error: message,
+        error: formatError(err),
       }));
-      if (node.kind === 'connection') {
-        showErrorToast(`Could not set up connection "${node.label}": ${message}`);
+    }
+  }
+
+  function refreshExplorerNode(node: ExplorerTreeNode) {
+    if (node.kind === 'group') {
+      const schemaNode = findExplorerNode(
+        explorerNodes,
+        explorerNodeID('schema', node.profileID, node.database ?? '', node.schema ?? ''),
+      );
+      if (schemaNode) {
+        void loadExplorerNode(schemaNode);
+      }
+      return;
+    }
+    if (node.kind !== 'folder') {
+      void loadExplorerNode(node);
+    }
+  }
+
+  /** Forgets what the tree loaded under a node, e.g. after its connection settings changed. */
+  function resetExplorerNode(nodeID: string) {
+    updateExplorerNode(nodeID, (current) => ({
+      ...current,
+      children: [],
+      expanded: false,
+      loaded: false,
+      loading: false,
+      error: '',
+    }));
+  }
+
+  function openQueryTab(profileID: string, database: string, sql?: string, run = false) {
+    const nextIndex = tabCounterRef.current + 1;
+    tabCounterRef.current = nextIndex;
+    const nextTab = createEditorTab(nextIndex, profileID, database);
+    if (sql !== undefined) {
+      nextTab.sql = sql;
+      nextTab.savedSQL = sql;
+    }
+    setTabs((current) => [...current, nextTab]);
+    setActiveTabID(nextTab.id);
+    setActiveWorkspaceTabID(nextTab.id);
+    setSelectedProfileID(profileID);
+    pendingRunTabIDRef.current = run ? nextTab.id : '';
+  }
+
+  async function copyToClipboard(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(`Copied ${text}`, 'info');
+    } catch (err) {
+      showErrorToast(`Could not copy: ${formatError(err)}`);
+    }
+  }
+
+  function explorerNodeMenuItems(node: ExplorerTreeNode): ContextMenuItem[] {
+    const database = node.database ?? profiles.find((profile) => profile.id === node.profileID)?.database ?? '';
+    const refresh: ContextMenuItem = { label: 'Refresh', icon: RefreshCw, onSelect: () => refreshExplorerNode(node) };
+
+    switch (node.kind) {
+      case 'folder':
+        return [{ label: 'New connection in this folder', icon: Plus, onSelect: () => handleAddConnection(node.label) }];
+      case 'connection': {
+        const profile = profiles.find((candidate) => candidate.id === node.profileID);
+        const busy = savingProfile || testingProfile || deletingProfileID === node.profileID;
+        return [
+          { label: 'New query', icon: SquarePen, onSelect: () => openQueryTab(node.profileID, profile?.database ?? '') },
+          refresh,
+          { kind: 'separator' },
+          { label: 'Edit connection…', icon: Pencil, disabled: !profile || busy, onSelect: () => profile && handleEditProfile(profile) },
+          { label: 'Delete connection…', icon: Trash2, danger: true, disabled: !profile || busy, onSelect: () => profile && handleDeleteProfile(profile) },
+        ];
+      }
+      case 'database':
+      case 'schema':
+        return [
+          { label: 'New query', icon: SquarePen, onSelect: () => openQueryTab(node.profileID, database) },
+          refresh,
+        ];
+      case 'group':
+        return [refresh];
+      default: {
+        const name = node.objectName ?? node.label;
+        const qualified = `${sqlName(node.schema ?? 'public')}.${sqlName(name)}`;
+        const items: ContextMenuItem[] = [
+          { label: 'Open', icon: PanelTop, onSelect: () => void handleExplorerNodeClick(node) },
+        ];
+        if (['table', 'view', 'materialized_view'].includes(node.kind)) {
+          items.push({
+            label: 'Select first 100 rows',
+            icon: Play,
+            onSelect: () => openQueryTab(node.profileID, database, `SELECT *\nFROM ${qualified}\nLIMIT 100;`, true),
+          });
+        }
+        items.push(
+          { kind: 'separator' },
+          { label: 'Copy name', icon: Copy, onSelect: () => void copyToClipboard(name) },
+          { label: 'Copy qualified name', icon: Copy, onSelect: () => void copyToClipboard(qualified) },
+        );
+        return items;
       }
     }
+  }
+
+  function openExplorerContextMenu(node: ExplorerTreeNode, x: number, y: number, returnFocus: HTMLElement | null) {
+    setSelectedExplorerNodeID(node.id);
+    setContextMenu({ x, y, items: explorerNodeMenuItems(node), returnFocus });
   }
 
   function updateExplorerNode(
@@ -2796,75 +2948,64 @@ export default function App() {
                   type="button"
                   aria-label="Add connection"
                   title="Add connection"
-                  onClick={handleAddConnection}
+                  onClick={() => handleAddConnection()}
                 >
                   <Plus size={15} strokeWidth={2} />
                 </button>
               </div>
             </header>
-            <div className="explorer-content">
-              {showProfileForm && (
-                <ConnectionForm
-                  form={profileForm}
-                  saving={savingProfile}
-                  testing={testingProfile}
-                  onChange={updateProfileField}
-                  onSave={() => void handleSaveProfile()}
-                  onTest={() => void handleTestProfile()}
-                />
+            <div className="explorer-filter">
+              <Search size={13} strokeWidth={2} />
+              <input
+                value={explorerFilter}
+                placeholder="Filter loaded objects"
+                aria-label="Filter the connection tree"
+                spellCheck={false}
+                onChange={(event) => setExplorerFilter(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === 'Escape') {
+                    setExplorerFilter('');
+                  } else if (event.key === 'ArrowDown') {
+                    event.preventDefault();
+                    document.querySelector<HTMLElement>('.explorer-tree [role=treeitem][tabindex="0"]')?.focus();
+                  }
+                }}
+              />
+              {explorerFilter && (
+                <button type="button" aria-label="Clear filter" title="Clear filter" onClick={() => setExplorerFilter('')}>
+                  <X size={13} strokeWidth={2} />
+                </button>
               )}
-
-              {connectionMessage && <div className="message compact">{connectionMessage}</div>}
-
+            </div>
+            <div className="explorer-content">
               {loadingProfiles ? (
-                <div className="empty-tree">Loading profiles</div>
+                <div className="empty-tree">Loading connections…</div>
               ) : profiles.length === 0 ? (
-                <div className="empty-tree">No saved connections</div>
+                <div className="empty-state">
+                  <Plug size={22} strokeWidth={1.6} />
+                  <p>No connections yet</p>
+                  <button type="button" className="primary" onClick={() => handleAddConnection()}>
+                    Add a connection
+                  </button>
+                </div>
               ) : (
                 <ExplorerTree
                   nodes={explorerNodes}
+                  filter={explorerFilter}
                   selectedProfileID={activeProfileID}
                   selectedNodeID={selectedExplorerNodeID}
                   onNodeClick={(node) => void handleExplorerNodeClick(node)}
+                  onNodeToggle={(node) => void toggleExplorerNode(node)}
+                  onNodeRetry={(node) => refreshExplorerNode(node)}
+                  onNodeContextMenu={openExplorerContextMenu}
                   onMoveConnectionToFolder={(profileID, folder) => void handleMoveProfileToFolder(profileID, folder)}
                   onMoveConnectionToRoot={(profileID) => void handleMoveProfileToRoot(profileID)}
-                  renderNodeActions={(node) => {
+                  describeNode={(node) => {
                     if (node.kind !== 'connection') {
-                      return null;
+                      return undefined;
                     }
                     const profile = profiles.find((candidate) => candidate.id === node.profileID);
-                    if (!profile) {
-                      return null;
-                    }
-                    const busy = savingProfile || testingProfile || deletingProfileID === profile.id;
-                    return (
-                      <>
-                        <button
-                          type="button"
-                          aria-label={`Edit ${profile.name || profile.id}`}
-                          title="Edit connection"
-                          disabled={busy}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            handleEditProfile(profile);
-                          }}
-                        >
-                          <Pencil size={13} strokeWidth={2} />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label={`Delete ${profile.name || profile.id}`}
-                          title="Delete connection"
-                          disabled={busy}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            void handleDeleteProfile(profile);
-                          }}
-                        >
-                          <Trash2 size={13} strokeWidth={2} />
-                        </button>
-                      </>
-                    );
+                    return profile ? `${profile.user}@${profile.host}:${profile.port}/${profile.database}` : undefined;
                   }}
                 />
               )}
@@ -2978,6 +3119,7 @@ export default function App() {
                 beforeMount={handleEditorBeforeMount}
                 onMount={handleEditorMount}
                 theme="db-explorer-dark"
+                loading={<div className="editor-loading" />}
                 options={{
                   minimap: { enabled: false },
                   fontSize: 13,
@@ -3068,12 +3210,23 @@ export default function App() {
                 </div>
               </header>
               {visibleError ? (
-                <div className="message error">{visibleError}</div>
+                <ErrorMessage message={visibleError} />
               ) : visibleResult.schema && visibleResult.rows ? (
                 <ResultTable schema={visibleResult.schema} rows={visibleResult.rows} />
               ) : (
                 <div className="result-placeholder">
-                  {visibleRunning ? 'Waiting for query results' : 'Result grid mount point'}
+                  {visibleRunning ? (
+                    <span className="placeholder-line">
+                      <LoaderCircle size={15} strokeWidth={2} className="spin" /> Running…
+                    </span>
+                  ) : (
+                    <>
+                      <span className="placeholder-line">Run a query to see its results here.</span>
+                      <span className="placeholder-hint">
+                        <kbd>Ctrl</kbd>+<kbd>Enter</kbd> runs the statement at the cursor, or the selection.
+                      </span>
+                    </>
+                  )}
                 </div>
               )}
             </section>
@@ -3197,6 +3350,30 @@ export default function App() {
             <X size={14} strokeWidth={2} />
           </button>
         </div>
+      )}
+      {showProfileForm && (
+        <ConnectionDialog
+          form={profileForm}
+          folders={uniqueStrings(profiles.map((profile) => (profile.folder ?? '').trim()).filter(Boolean)).sort()}
+          saving={savingProfile}
+          testing={testingProfile}
+          testResult={connectionTest}
+          error={profileFormError}
+          onChange={updateProfileField}
+          onSave={() => void handleSaveProfile()}
+          onTest={() => void handleTestProfile()}
+          onClose={closeProfileDialog}
+        />
+      )}
+      {confirmRequest && <ConfirmDialog request={confirmRequest} onClose={() => setConfirmRequest(null)} />}
+      {contextMenu && (
+        <ContextMenu
+          menu={contextMenu}
+          onClose={() => {
+            contextMenu.returnFocus?.focus();
+            setContextMenu(null);
+          }}
+        />
       )}
       {runConfirmation && (
         <RunConfirmationDialog

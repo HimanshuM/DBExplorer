@@ -1,37 +1,135 @@
-import { ChevronDown, ChevronRight, CircleAlert, LoaderCircle } from 'lucide-react';
-import type React from 'react';
-import { useState } from 'react';
+import { ChevronDown, ChevronRight, CircleAlert, LoaderCircle, MoreHorizontal } from 'lucide-react';
+import { Fragment, useMemo, useRef, useState, type ReactNode } from 'react';
 import { domain } from '../wailsjs/go/models';
 import { iconForExplorerKind } from './objectIcons';
 import { EnvironmentBadge } from './environment';
+import { describeConnectionError } from './connectionErrors';
 import { type ExplorerTreeNode, type ExplorerTreeNodeKind } from './types';
 
 const CONNECTION_DRAG_MIME = 'application/x-dbx-connection-profile';
+const INDENT = 12;
+
+/** A visible row: the node, its depth and its parent, in display order. */
+type TreeRow = { node: ExplorerTreeNode; depth: number; parentID: string };
 
 export function ExplorerTree({
   nodes,
+  filter = '',
   selectedProfileID,
   selectedNodeID,
   onNodeClick,
+  onNodeToggle,
+  onNodeRetry,
+  onNodeContextMenu,
   onMoveConnectionToFolder,
   onMoveConnectionToRoot,
-  renderNodeActions,
+  describeNode,
 }: {
   nodes: ExplorerTreeNode[];
+  filter?: string;
   selectedProfileID: string;
   selectedNodeID: string;
   onNodeClick: (node: ExplorerTreeNode) => void;
+  onNodeToggle: (node: ExplorerTreeNode) => void;
+  onNodeRetry: (node: ExplorerTreeNode) => void;
+  onNodeContextMenu: (node: ExplorerTreeNode, x: number, y: number, returnFocus: HTMLElement | null) => void;
   onMoveConnectionToFolder?: (profileID: string, folder: string) => void;
   onMoveConnectionToRoot?: (profileID: string) => void;
-  renderNodeActions?: (node: ExplorerTreeNode) => React.ReactNode;
+  /** Tooltip for a row, e.g. a connection's user@host:port/database. */
+  describeNode?: (node: ExplorerTreeNode) => string | undefined;
 }) {
   const [draggedProfileID, setDraggedProfileID] = useState('');
   const [dropTargetNodeID, setDropTargetNodeID] = useState('');
+  const [focusedID, setFocusedID] = useState('');
+  const treeRef = useRef<HTMLDivElement>(null);
   const rootDropActive = Boolean(draggedProfileID && dropTargetNodeID === 'root');
+  const query = filter.trim().toLowerCase();
+
+  const visibleNodes = useMemo(() => (query ? filterExplorerNodes(nodes, query) : nodes), [nodes, query]);
+  const rows = useMemo(() => flattenVisible(visibleNodes), [visibleNodes]);
+  const tabStopID = rows.some((row) => row.node.id === focusedID)
+    ? focusedID
+    : rows.find((row) => row.node.id === selectedNodeID)?.node.id ?? rows[0]?.node.id ?? '';
+
+  function focusRow(nodeID: string) {
+    setFocusedID(nodeID);
+    treeRef.current
+      ?.querySelector<HTMLElement>(`[role=treeitem][data-node-id="${CSS.escape(nodeID)}"]`)
+      ?.focus();
+  }
+
+  function handleKeyDown(event: React.KeyboardEvent<HTMLDivElement>) {
+    const index = rows.findIndex((row) => row.node.id === tabStopID);
+    if (index === -1) {
+      return;
+    }
+    const { node, parentID } = rows[index];
+    const expandable = canExpandExplorerNode(node);
+    let handled = true;
+
+    switch (event.key) {
+      case 'ArrowDown':
+        if (index < rows.length - 1) focusRow(rows[index + 1].node.id);
+        break;
+      case 'ArrowUp':
+        if (index > 0) focusRow(rows[index - 1].node.id);
+        break;
+      case 'Home':
+        focusRow(rows[0].node.id);
+        break;
+      case 'End':
+        focusRow(rows[rows.length - 1].node.id);
+        break;
+      case 'ArrowRight':
+        if (expandable && !node.expanded) {
+          onNodeToggle(node);
+        } else if (expandable && node.children.length > 0 && index < rows.length - 1) {
+          focusRow(rows[index + 1].node.id);
+        }
+        break;
+      case 'ArrowLeft':
+        if (expandable && node.expanded && !query) {
+          onNodeToggle(node);
+        } else if (parentID) {
+          focusRow(parentID);
+        }
+        break;
+      case 'Enter':
+      case ' ':
+        onNodeClick(node);
+        break;
+      case 'ContextMenu':
+      case 'F10':
+        if (event.key === 'F10' && !event.shiftKey) {
+          handled = false;
+          break;
+        }
+        {
+          const element = event.target as HTMLElement;
+          const box = element.getBoundingClientRect();
+          onNodeContextMenu(node, box.left + 24, box.bottom, element);
+        }
+        break;
+      default:
+        handled = false;
+    }
+    if (handled) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  }
+
+  if (query && rows.length === 0) {
+    return <div className="empty-tree">No loaded object matches "{filter.trim()}"</div>;
+  }
 
   return (
     <div
+      ref={treeRef}
+      role="tree"
+      aria-label="Connections"
       className={rootDropActive ? 'explorer-tree root-drop-active' : 'explorer-tree'}
+      onKeyDown={handleKeyDown}
       onDragOver={(event) => {
         if (!draggedProfileID) {
           return;
@@ -59,161 +157,193 @@ export function ExplorerTree({
         }
       }}
     >
-      {nodes.map((node) => (
-        <ExplorerTreeNodeView
-          key={node.id}
-          node={node}
-          depth={0}
-          selectedProfileID={selectedProfileID}
-          selectedNodeID={selectedNodeID}
-          onNodeClick={onNodeClick}
-          draggedProfileID={draggedProfileID}
-          dropTargetNodeID={dropTargetNodeID}
-          onDragConnectionStart={setDraggedProfileID}
-          onDragConnectionEnd={() => {
-            setDraggedProfileID('');
-            setDropTargetNodeID('');
-          }}
-          onDropTargetChange={setDropTargetNodeID}
-          onMoveConnectionToFolder={onMoveConnectionToFolder}
-          renderNodeActions={renderNodeActions}
-        />
-      ))}
+      {rows.map(({ node, depth }) => {
+        const active = node.id === selectedNodeID || (node.kind === 'connection' && node.profileID === selectedProfileID);
+        const failed = Boolean(node.error);
+        const connected = node.kind === 'connection' && node.loaded && !failed;
+        const Icon = failed && node.kind === 'connection' ? CircleAlert : iconForExplorerKind(node.kind);
+        const draggable = node.kind === 'connection' && !query;
+        const dropTarget = Boolean(draggedProfileID && node.kind === 'folder');
+        const dropActive = dropTarget && dropTargetNodeID === node.id;
+        const expandable = canExpandExplorerNode(node);
+        const rowClassName = [
+          'explorer-node-row',
+          `kind-${node.kind}`,
+          active ? 'active' : '',
+          dropTarget ? 'drop-target' : '',
+          dropActive ? 'drop-active' : '',
+        ].filter(Boolean).join(' ');
+
+        return (
+          <Fragment key={node.id}>
+            <div
+              role="treeitem"
+              data-node-id={node.id}
+              tabIndex={node.id === tabStopID ? 0 : -1}
+              aria-level={depth + 1}
+              aria-expanded={expandable ? node.expanded : undefined}
+              aria-selected={active}
+              aria-busy={node.loading || undefined}
+              className={rowClassName}
+              title={describeNode?.(node)}
+              draggable={draggable}
+              onFocus={() => setFocusedID(node.id)}
+              onClick={() => {
+                setFocusedID(node.id);
+                onNodeClick(node);
+              }}
+              onContextMenu={(event) => {
+                event.preventDefault();
+                setFocusedID(node.id);
+                onNodeContextMenu(node, event.clientX, event.clientY, event.currentTarget);
+              }}
+              onDragStart={(event) => {
+                if (!draggable) {
+                  return;
+                }
+                event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData(CONNECTION_DRAG_MIME, node.profileID);
+                event.dataTransfer.setData('text/plain', node.label);
+                setDraggedProfileID(node.profileID);
+              }}
+              onDragEnd={() => {
+                setDraggedProfileID('');
+                setDropTargetNodeID('');
+              }}
+              onDragOver={(event) => {
+                if (!dropTarget) {
+                  return;
+                }
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'move';
+                setDropTargetNodeID(node.id);
+              }}
+              onDragLeave={() => {
+                if (dropTargetNodeID === node.id) {
+                  setDropTargetNodeID('');
+                }
+              }}
+              onDrop={(event) => {
+                if (!dropTarget) {
+                  return;
+                }
+                event.preventDefault();
+                event.stopPropagation();
+                const profileID = event.dataTransfer.getData(CONNECTION_DRAG_MIME) || draggedProfileID;
+                setDropTargetNodeID('');
+                if (profileID) {
+                  onMoveConnectionToFolder?.(profileID, node.label);
+                }
+              }}
+            >
+              <span className="explorer-indent" style={{ width: depth * INDENT }} aria-hidden="true" />
+              <span
+                className="explorer-toggle"
+                aria-hidden="true"
+                onClick={(event) => {
+                  // The chevron only expands or collapses; the row click also selects.
+                  if (expandable && !node.loading) {
+                    event.stopPropagation();
+                    setFocusedID(node.id);
+                    onNodeToggle(node);
+                  }
+                }}
+              >
+                {node.loading ? (
+                  <LoaderCircle size={13} strokeWidth={2} className="spin" />
+                ) : expandable ? (
+                  node.expanded ? <ChevronDown size={13} strokeWidth={2} /> : <ChevronRight size={13} strokeWidth={2} />
+                ) : null}
+              </span>
+              <span className={`explorer-icon ${node.kind}${failed ? ' failing' : ''}${connected ? ' connected' : ''}`}>
+                <Icon size={14} strokeWidth={1.8} />
+              </span>
+              <span className="explorer-label">{highlight(node.label, query)}</span>
+              <span className="explorer-meta">
+                {node.kind === 'group' && <span className="explorer-count">{node.children.length}</span>}
+                {node.kind === 'connection' && node.environment && <EnvironmentBadge environment={node.environment} compact />}
+              </span>
+              <button
+                type="button"
+                className="explorer-more"
+                tabIndex={-1}
+                aria-label={`Actions for ${node.label}`}
+                title="Actions"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  const box = event.currentTarget.getBoundingClientRect();
+                  onNodeContextMenu(node, box.left, box.bottom + 2, event.currentTarget.closest('[role=treeitem]'));
+                }}
+              >
+                <MoreHorizontal size={14} strokeWidth={2} />
+              </button>
+            </div>
+            {failed && (
+              <div className="explorer-error" style={{ paddingLeft: 8 + depth * INDENT + 34 }} title={node.error}>
+                <span>{describeConnectionError(node.error ?? '') ?? firstLine(node.error ?? '')}</span>
+                <button type="button" className="link-button" onClick={() => onNodeRetry(node)}>
+                  Retry
+                </button>
+              </div>
+            )}
+          </Fragment>
+        );
+      })}
     </div>
   );
 }
 
-function ExplorerTreeNodeView({
-  node,
-  depth,
-  selectedProfileID,
-  selectedNodeID,
-  onNodeClick,
-  draggedProfileID,
-  dropTargetNodeID,
-  onDragConnectionStart,
-  onDragConnectionEnd,
-  onDropTargetChange,
-  onMoveConnectionToFolder,
-  renderNodeActions,
-}: {
-  node: ExplorerTreeNode;
-  depth: number;
-  selectedProfileID: string;
-  selectedNodeID: string;
-  onNodeClick: (node: ExplorerTreeNode) => void;
-  draggedProfileID: string;
-  dropTargetNodeID: string;
-  onDragConnectionStart: (profileID: string) => void;
-  onDragConnectionEnd: () => void;
-  onDropTargetChange: (nodeID: string) => void;
-  onMoveConnectionToFolder?: (profileID: string, folder: string) => void;
-  renderNodeActions?: (node: ExplorerTreeNode) => React.ReactNode;
-}) {
-  const canExpand = canExpandExplorerNode(node);
-  const active = node.id === selectedNodeID || (node.kind === 'connection' && node.profileID === selectedProfileID);
-  const connectionFailed = node.kind === 'connection' && Boolean(node.error);
-  const Icon = connectionFailed ? CircleAlert : iconForExplorerKind(node.kind);
-  const draggable = node.kind === 'connection';
-  const dropTarget = Boolean(draggedProfileID && node.kind === 'folder');
-  const dropActive = dropTarget && dropTargetNodeID === node.id;
-  const rowClassName = [
-    'explorer-node-row',
-    active ? 'active' : '',
-    draggable ? 'draggable' : '',
-    dropTarget ? 'drop-target' : '',
-    dropActive ? 'drop-active' : '',
-  ].filter(Boolean).join(' ');
+function flattenVisible(nodes: ExplorerTreeNode[]): TreeRow[] {
+  const rows: TreeRow[] = [];
+  const walk = (list: ExplorerTreeNode[], depth: number, parentID: string) => {
+    for (const node of list) {
+      rows.push({ node, depth, parentID });
+      if (node.expanded && node.children.length > 0) {
+        walk(node.children, depth + 1, node.id);
+      }
+    }
+  };
+  walk(nodes, 0, '');
+  return rows;
+}
 
+/**
+ * Keeps nodes whose label contains query, plus their ancestors (shown
+ * expanded). Only what is already loaded can match.
+ */
+export function filterExplorerNodes(nodes: ExplorerTreeNode[], query: string): ExplorerTreeNode[] {
+  const result: ExplorerTreeNode[] = [];
+  for (const node of nodes) {
+    const children = filterExplorerNodes(node.children, query);
+    const matches = node.label.toLowerCase().includes(query);
+    if (children.length > 0) {
+      result.push({ ...node, expanded: true, children });
+    } else if (matches) {
+      result.push({ ...node, expanded: false });
+    }
+  }
+  return result;
+}
+
+function highlight(label: string, query: string): ReactNode {
+  if (!query) {
+    return label;
+  }
+  const start = label.toLowerCase().indexOf(query);
+  if (start === -1) {
+    return label;
+  }
   return (
-    <div className="explorer-tree-item">
-      <div
-        className={rowClassName}
-        onDragOver={(event) => {
-          if (!dropTarget) {
-            return;
-          }
-          event.preventDefault();
-          event.dataTransfer.dropEffect = 'move';
-          onDropTargetChange(node.id);
-        }}
-        onDragLeave={() => {
-          if (dropTargetNodeID === node.id) {
-            onDropTargetChange('');
-          }
-        }}
-        onDrop={(event) => {
-          if (!dropTarget) {
-            return;
-          }
-          event.preventDefault();
-          event.stopPropagation();
-          const profileID = event.dataTransfer.getData(CONNECTION_DRAG_MIME) || draggedProfileID;
-          onDropTargetChange('');
-          if (profileID) {
-            onMoveConnectionToFolder?.(profileID, node.label);
-          }
-        }}
-      >
-        <button
-          type="button"
-          className="explorer-node"
-          style={{ paddingLeft: 8 + depth * 14 }}
-          draggable={draggable}
-          onDragStart={(event) => {
-            if (!draggable) {
-              return;
-            }
-            event.dataTransfer.effectAllowed = 'move';
-            event.dataTransfer.setData(CONNECTION_DRAG_MIME, node.profileID);
-            event.dataTransfer.setData('text/plain', node.label);
-            onDragConnectionStart(node.profileID);
-          }}
-          onDragEnd={onDragConnectionEnd}
-          onClick={() => onNodeClick(node)}
-        >
-          <span className="explorer-toggle">
-            {node.loading ? (
-              <LoaderCircle size={14} strokeWidth={2} />
-            ) : canExpand ? (
-              node.expanded ? (
-                <ChevronDown size={14} strokeWidth={2} />
-              ) : (
-                <ChevronRight size={14} strokeWidth={2} />
-              )
-            ) : null}
-          </span>
-          <span className={`explorer-icon ${node.kind}${connectionFailed ? ' failing' : ''}`}>
-            <Icon size={15} strokeWidth={1.8} />
-          </span>
-          <span className="explorer-label">
-            <span>{node.label}</span>
-          </span>
-          {node.kind === 'connection' && node.environment && <EnvironmentBadge environment={node.environment} compact />}
-        </button>
-        <span className="explorer-actions">{renderNodeActions?.(node)}</span>
-      </div>
-      {node.error && node.kind !== 'connection' && <div className="explorer-error">{node.error}</div>}
-      {node.expanded &&
-        node.children.map((child) => (
-          <ExplorerTreeNodeView
-            key={child.id}
-            node={child}
-            depth={depth + 1}
-            selectedProfileID={selectedProfileID}
-            selectedNodeID={selectedNodeID}
-            onNodeClick={onNodeClick}
-            draggedProfileID={draggedProfileID}
-            dropTargetNodeID={dropTargetNodeID}
-            onDragConnectionStart={onDragConnectionStart}
-            onDragConnectionEnd={onDragConnectionEnd}
-            onDropTargetChange={onDropTargetChange}
-            onMoveConnectionToFolder={onMoveConnectionToFolder}
-            renderNodeActions={renderNodeActions}
-          />
-        ))}
-    </div>
+    <>
+      {label.slice(0, start)}
+      <mark>{label.slice(start, start + query.length)}</mark>
+      {label.slice(start + query.length)}
+    </>
   );
+}
+
+function firstLine(text: string) {
+  return text.split('\n')[0];
 }
 
 export function updateExplorerNodeList(
@@ -302,7 +432,7 @@ export function groupExplorerObjects(
         profileID: parent.profileID,
         database: parent.database,
         schema: parent.schema,
-        expanded: true,
+        expanded: kind === 'table',
         loaded: true,
         loading: false,
         children,

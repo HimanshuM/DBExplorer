@@ -1,3 +1,4 @@
+import { ErrorMessage } from './connectionErrors';
 import { Fragment, useState } from 'react';
 import { ChevronDown, ChevronRight, Copy, LoaderCircle, RefreshCw } from 'lucide-react';
 import { ClipboardSetText } from '../wailsjs/runtime/runtime';
@@ -103,7 +104,7 @@ function ObjectInfoContent({
   }
 
   if (tab.state.error) {
-    return <div className="message error">{tab.state.error}</div>;
+    return <ErrorMessage message={tab.state.error} />;
   }
 
   if (!tab.state.info) {
@@ -137,7 +138,7 @@ function ObjectInfoContent({
           </button>
         </div>
         {tab.dataError ? (
-          <div className="message error">{tab.dataError}</div>
+          <ErrorMessage message={tab.dataError} />
         ) : tab.data.schema && tab.data.rows ? (
           <ResultTable schema={tab.data.schema} rows={tab.data.rows} />
         ) : (
@@ -174,7 +175,7 @@ function ObjectInfoPanel({
   }
 
   if (state.error) {
-    return <div className="message error">{state.error}</div>;
+    return <ErrorMessage message={state.error} />;
   }
 
   if (!state.info) {

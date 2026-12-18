@@ -127,6 +127,8 @@ export type ProfileFormState = {
   port: string;
   user: string;
   password: string;
+  /** Remove the saved password when the form is saved (editing only). */
+  clearPassword: boolean;
   database: string;
   sslMode: string;
   environment: Environment;
