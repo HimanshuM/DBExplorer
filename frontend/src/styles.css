@@ -205,8 +205,15 @@ button svg {
 
 .top-bar {
   display: grid;
-  grid-template-columns: minmax(max-content, 1fr) auto minmax(0, 1fr);
-  gap: 12px;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 16px;
+  container: toolbar / inline-size;
+}
+
+.top-bar button,
+.top-bar .connection-status,
+.allow-writes {
+  white-space: nowrap;
 }
 
 .top-bar .toolbar {
@@ -340,13 +347,64 @@ button svg {
 .top-bar-connection {
   display: flex;
   align-items: center;
-  gap: 10px;
-  justify-content: center;
+  gap: 8px;
+  justify-content: flex-start;
   min-width: 0;
 }
 
-.top-bar-spacer {
+.top-bar-connection .profile-picker {
+  flex: 0 1 230px;
+  min-width: 130px;
+}
+
+.top-bar-connection .database-picker {
+  flex: 0 1 210px;
+  min-width: 120px;
+}
+
+.top-bar-connection .connection-menu,
+.top-bar-connection .database-menu {
   min-width: 0;
+  flex: 1 1 auto;
+}
+
+.top-bar-connection > :not(.profile-picker) {
+  flex: 0 0 auto;
+}
+
+.top-bar-spacer {
+  display: none;
+}
+
+/* Narrow toolbars: drop labels whose meaning stays clear from icon and tooltip. */
+@container toolbar (max-width: 980px) {
+  .top-bar .connection-status {
+    min-width: 30px;
+    max-width: 30px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .top-bar .connection-status span:last-child,
+  .top-bar .allow-writes span {
+    display: none;
+  }
+
+  .top-bar .allow-writes {
+    width: 30px;
+    padding: 0;
+  }
+}
+
+@container toolbar (max-width: 760px) {
+  .top-bar .toolbar button span {
+    display: none;
+  }
+
+  .top-bar .toolbar button {
+    width: 32px;
+    padding: 0;
+  }
 }
 
 .profile-picker {
@@ -384,7 +442,6 @@ button svg {
   align-items: center;
   gap: 7px;
   height: 30px;
-  min-width: 116px;
   max-width: 150px;
   padding: 0 9px;
   border: 1px solid #323946;
@@ -498,18 +555,22 @@ button svg {
   width: 100%;
   height: 30px;
   padding: 0 8px;
-  border-color: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
   background: transparent;
   color: #cbd3df;
+  font-size: 13px;
   text-align: left;
+  cursor: default;
+  user-select: none;
 }
 
-.connection-menu-option:hover,
-.connection-menu-option:focus-visible {
+.connection-menu-option.active {
   background: #222a35;
 }
 
-.connection-menu-option.selected {
+.connection-menu-option.selected,
+.connection-menu-option.selected.active {
   border-color: #3d4f66;
   background: #243143;
   color: #eef3fb;
@@ -1195,7 +1256,8 @@ button.danger:hover:not(:disabled) {
   grid-column: span 2;
 }
 
-.connection-form label {
+.connection-form label,
+.connection-form .form-field {
   display: flex;
   min-width: 0;
   flex-direction: column;

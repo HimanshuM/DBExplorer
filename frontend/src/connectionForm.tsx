@@ -127,9 +127,10 @@ export function ConnectionDialog({
             ))}
           </datalist>
         </label>
-        <label>
-          <span>Environment</span>
+        <div className="form-field">
+          <span id="connection-environment-label">Environment</span>
           <Select
+            labelledBy="connection-environment-label"
             options={environmentOptions}
             value={form.environment}
             disabled={busy}
@@ -137,7 +138,7 @@ export function ConnectionDialog({
             className="form-select-menu"
             onChange={(value) => onChange('environment', value as Environment)}
           />
-        </label>
+        </div>
         <div className="form-row span-2">
           <label>
             <span>Host</span>
@@ -200,9 +201,10 @@ export function ConnectionDialog({
             disabled={busy}
           />
         </label>
-        <label>
-          <span>SSL mode</span>
+        <div className="form-field">
+          <span id="connection-ssl-label">SSL mode</span>
           <Select
+            labelledBy="connection-ssl-label"
             options={sslModeOptions}
             value={form.sslMode}
             disabled={busy}
@@ -210,7 +212,7 @@ export function ConnectionDialog({
             className="form-select-menu"
             onChange={(value) => onChange('sslMode', value)}
           />
-        </label>
+        </div>
         {error ? <ErrorMessage message={error} className="message error span-2" /> : null}
       </form>
     </Dialog>

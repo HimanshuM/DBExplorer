@@ -419,7 +419,9 @@ export default function App() {
     explorerPaneOpen ? '' : 'explorer-collapsed',
     activeResizeHandle ? `resizing-${activeResizeHandle}` : '',
   ].filter(Boolean).join(' ');
-  const workspaceStyle = resultsPaneOpen
+  // Object tabs show their data themselves; the query results pane belongs to query tabs.
+  const showResultsPane = resultsPaneOpen && !activeObjectTab;
+  const workspaceStyle = showResultsPane
     ? ({
       '--results-pane-height': `${resultsPaneHeight}px`,
     } as CSSProperties)
@@ -3028,14 +3030,15 @@ export default function App() {
           />
         )}
 
-        <section className={resultsPaneOpen ? 'workspace' : 'workspace results-collapsed'} style={workspaceStyle}>
+        <section className={showResultsPane ? 'workspace' : 'workspace results-collapsed'} style={workspaceStyle}>
           <header className="top-bar">
             <div className="toolbar">
               <button
                 type="button"
                 onClick={handleRun}
                 disabled={runButtonDisabled}
-                title={runDisabledReason || 'Run query'}
+                aria-label="Run"
+                title={runDisabledReason || 'Run query (Ctrl+Enter)'}
               >
                 <Play size={15} strokeWidth={2} />
                 <span>Run</span>
@@ -3044,6 +3047,8 @@ export default function App() {
                 type="button"
                 onClick={handleCancel}
                 disabled={!activeWorkspaceIsQuery || !visibleRunning || !visibleActiveJobID}
+                aria-label="Cancel"
+                title="Cancel the running query"
               >
                 <Square size={14} strokeWidth={2} />
                 <span>Cancel</span>
@@ -3052,6 +3057,7 @@ export default function App() {
                 type="button"
                 onClick={handleSaveActiveScriptAs}
                 disabled={!activeWorkspaceIsQuery || !activeTab || savingScriptID === activeTab.id}
+                aria-label="Save As"
                 title="Save script to another location"
               >
                 <Save size={15} strokeWidth={2} />
@@ -3073,7 +3079,12 @@ export default function App() {
                 error={databaseOptionsState?.error ?? ''}
                 onChange={updateActiveDatabase}
               />
-              <div className={`connection-status ${connectionStatus.kind}`} title={connectionStatus.detail}>
+              <div
+                className={`connection-status ${connectionStatus.kind}`}
+                title={connectionStatus.detail || connectionStatus.label}
+                role="status"
+                aria-label={connectionStatus.label}
+              >
                 <span className="connection-status-dot" />
                 <span>{connectionStatus.label}</span>
               </div>
@@ -3083,6 +3094,7 @@ export default function App() {
                   type="button"
                   className={`allow-writes${activeTab.allowWrites ? ' on' : ''}`}
                   aria-pressed={Boolean(activeTab.allowWrites)}
+                  aria-label={activeTab.allowWrites ? 'Writes allowed' : 'Read-only'}
                   onClick={() => updateTab(activeTab.id, { allowWrites: !activeTab.allowWrites })}
                   title={activeTab.allowWrites
                     ? 'Writes are allowed in this tab; each one asks for confirmation. Click to make the tab read-only again.'
@@ -3136,7 +3148,7 @@ export default function App() {
             )}
           </section>
 
-          {resultsPaneOpen && (
+          {showResultsPane && (
             <div
               className="resize-handle resize-handle-horizontal"
               role="separator"
@@ -3152,7 +3164,7 @@ export default function App() {
             />
           )}
 
-          {resultsPaneOpen && (
+          {showResultsPane && (
             <section className="results-region">
               <header className="results-header">
                 <div className="result-tab-strip" role="tablist" aria-label="Query results">
