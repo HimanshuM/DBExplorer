@@ -56,8 +56,8 @@ func TestConnectionAPIDelegatesToService(t *testing.T) {
 				t.Fatalf("expected profile %q, got %q", expectedProfileTests[0], profile.ID)
 			}
 			expectedProfileTests = expectedProfileTests[1:]
-			if secret != (domain.SecretRef{}) {
-				t.Fatalf("expected empty secret, got %+v", secret)
+			if secret != (domain.SecretRef{KeyringKey: string(profile.ID)}) {
+				t.Fatalf("expected secret ref keyed by profile ID, got %+v", secret)
 			}
 			return expectedTestResult, nil
 		},

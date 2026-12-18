@@ -88,6 +88,8 @@ export function ConnectionForm({
         <input
           type="password"
           value={form.password}
+          placeholder={form.id ? 'Leave blank to keep the saved password' : undefined}
+          autoComplete="new-password"
           onChange={(event) => onChange('password', event.target.value)}
           disabled={busy}
         />

@@ -25,3 +25,38 @@ type ConnectionTestResult struct {
 type SecretRef struct {
 	KeyringKey string `json:"keyringKey"`
 }
+
+// PasswordOption is the Options key that carries a password in transit
+// (from the connection form, or resolved from the keyring at connect time).
+// It is never persisted to the profile file.
+const PasswordOption = "password"
+
+// Password returns the password carried in the profile's options, if any.
+func (p ConnProfile) Password() string {
+	return p.Options[PasswordOption]
+}
+
+// WithPassword returns a copy of the profile carrying password. The Options
+// map is copied, so the receiver is never modified.
+func (p ConnProfile) WithPassword(password string) ConnProfile {
+	options := make(map[string]string, len(p.Options)+1)
+	for key, value := range p.Options {
+		options[key] = value
+	}
+	options[PasswordOption] = password
+	p.Options = options
+	return p
+}
+
+// WithoutPassword returns a copy of the profile with no password in its
+// options. The Options map is copied, so the receiver is never modified.
+func (p ConnProfile) WithoutPassword() ConnProfile {
+	options := make(map[string]string, len(p.Options))
+	for key, value := range p.Options {
+		if key != PasswordOption {
+			options[key] = value
+		}
+	}
+	p.Options = options
+	return p
+}

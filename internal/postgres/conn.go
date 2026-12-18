@@ -74,10 +74,10 @@ func buildConnConfig(profile domain.ConnProfile, database string) (*pgx.ConnConf
 		return nil, fmt.Errorf("parse postgres connection config: %w", err)
 	}
 
-	if password := profile.Options["password"]; password != "" {
+	// The password is resolved from the keyring by the factory before the
+	// connection is opened (see Factory.resolveSecret).
+	if password := profile.Password(); password != "" {
 		cfg.Password = password
 	}
-
-	// TODO: Password should come from secret storage/keyring, not profile options.
 	return cfg, nil
 }
