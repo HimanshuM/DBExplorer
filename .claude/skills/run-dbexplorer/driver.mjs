@@ -22,6 +22,9 @@
 //   REAL=1        no stub: drive `wails dev`'s browser endpoint with the live Go
 //                 backend (URL defaults to http://localhost:34115)
 //   CONNECTION    name of the connection `connect` clicks (default "Stub DB")
+//   STUB_ENV      environment of the stub connection: dev (default), staging or prod
+//   VIEWPORT      window size, default 1500x900
+//   BROWSER       chromium (default) or webkit, the engine of the real app window
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -46,7 +49,9 @@ async function loadPlaywright() {
   }
 }
 
-const { chromium } = await loadPlaywright();
+const playwright = await loadPlaywright();
+// BROWSER=webkit runs the engine the Wails window uses (WebKitGTK); default chromium.
+const engine = playwright[process.env.BROWSER || 'chromium'];
 const REAL = process.env.REAL === '1';
 const URL = process.env.URL || (REAL ? 'http://localhost:34115' : 'http://localhost:5177');
 const CONNECTION = process.env.CONNECTION || 'Stub DB';
@@ -56,8 +61,9 @@ fs.mkdirSync(SHOTS, { recursive: true });
 let steps = process.argv.slice(2);
 if (steps.length === 0) steps = ['connect', 'sql', 'select * from customers', 'shot', 'results'];
 
-const browser = await chromium.launch({ headless: !process.env.HEADED });
-const page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
+const browser = await engine.launch({ headless: !process.env.HEADED });
+const [vw, vh] = (process.env.VIEWPORT || '1500x900').split('x').map(Number);
+const page = await browser.newPage({ viewport: { width: vw, height: vh } });
 const problems = [];
 page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
 page.on('console', (m) => {
@@ -65,7 +71,7 @@ page.on('console', (m) => {
 });
 if (!REAL) {
   await page.addInitScript({
-    content: `window.__STUB_ROW_COUNT=${Number(process.env.ROWS) || 500};\n${fs.readFileSync(path.join(here, 'stub.js'), 'utf8')}`,
+    content: `window.__STUB_ROW_COUNT=${Number(process.env.ROWS) || 500};\nwindow.__STUB_ENVIRONMENT=${JSON.stringify(process.env.STUB_ENV || 'dev')};\n${fs.readFileSync(path.join(here, 'stub.js'), 'utf8')}`,
   });
 }
 await page.goto(URL);
@@ -111,7 +117,7 @@ try {
       }
       case 'click': {
         // With a dialog open, look inside it first (the toolbar also has a "Cancel").
-        const dialog = page.locator('[role=alertdialog]');
+        const dialog = page.locator('[role=alertdialog], [role=dialog]');
         const scope = (await dialog.count()) > 0 ? dialog.first() : page;
         const text = arg();
         // Exact text first; icon buttons only have a title or aria-label.

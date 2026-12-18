@@ -10,6 +10,7 @@
   const profile = {
     id: 'stub', name: 'Stub DB', kind: 'postgres', host: '127.0.0.1', port: 5432,
     user: 'postgres', database: 'postgres', sslMode: 'disable', options: {},
+    environment: window.__STUB_ENVIRONMENT || 'dev',
   };
 
   // Column categories the frontend understands: number | bool | datetime | anything else = string.

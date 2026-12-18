@@ -111,7 +111,7 @@ npx -y -p playwright@1.62.1 node .claude/skills/run-dbexplorer/driver.mjs \
 | `sql <text>` | replace the editor text, run it (Ctrl+Enter), wait for the grid |
 | `type <text>` | replace the editor text without running it. Follow with `press Control+Enter` when the run may stop at the confirmation dialog |
 | `shot <name>` | screenshot to `$SHOTS/<name>.png` (default `/tmp/dbexplorer-shots`) |
-| `click <text>` | click the first element with exactly that text, such as a column header, or else the first with that `title`/`aria-label` (icon buttons such as `Edit connection`). With a dialog open, it looks inside the dialog first |
+| `click <text>` | click the first element with exactly that text, such as a column header, or else the first with that `title`/`aria-label` (icon buttons). With a dialog open, it looks inside the dialog first, so `click Cancel` hits the dialog's button rather than the toolbar's |
 | `rclick <text>` | right-click the first element with exactly that text, e.g. a tree node to open its context menu |
 | `fill <label> <value>` | type into the form field with that label, e.g. `fill Password secret` |
 | `press <key>` | key press, e.g. `Escape` |
@@ -119,7 +119,20 @@ npx -y -p playwright@1.62.1 node .claude/skills/run-dbexplorer/driver.mjs \
 | `wait <ms>` | sleep |
 | `eval <js>` | evaluate in the page and print the JSON result |
 
-Env: `REAL=1` (no stub; `URL` defaults to `http://localhost:34115`), `CONNECTION` (connection name `connect` clicks, default `Stub DB`), `URL` (default `http://localhost:5177`), `SHOTS`, `ROWS` (stub row count, default 500), `HEADED=1`.
+Env: `REAL=1` (no stub; `URL` defaults to `http://localhost:34115`), `CONNECTION` (connection name `connect` clicks, default `Stub DB`), `URL` (default `http://localhost:5177`), `SHOTS`, `ROWS` (stub row count, default 500), `STUB_ENV` (`dev`, `staging` or `prod` for the stub connection), `VIEWPORT` (e.g. `980x700`; default `1500x900`), `BROWSER` (`chromium` or `webkit`), `HEADED=1`.
+
+### Testing in WebKit
+
+The desktop window is WebKitGTK, not Chromium, and the two differ in ways that matter. For example, a dropdown inside a `<label>` stayed open after a selection in WebKit only. Check focus, click or keyboard changes with `BROWSER=webkit`. Playwright's WebKit needs four libraries that aren't installed here. Fetch them without root and link them into the bundle's own library folder, because its wrapper script replaces `LD_LIBRARY_PATH`:
+
+```bash
+npx -y playwright@1.62.1 install webkit           # warns about missing host libraries; ignore
+D=$(mktemp -d); (cd $D && apt-get download libflite1 libmanette-0.2-0 libhidapi-hidraw0 libbacktrace0 && for f in *.deb; do dpkg -x $f root; done)
+for f in $D/root/usr/lib/x86_64-linux-gnu/*.so.*; do ln -sf $f ~/.cache/ms-playwright/webkit-2336/minibrowser-wpe/sys/lib/; done
+PLAYWRIGHT_SKIP_VALIDATE_HOST_DEPENDENCIES=1 BROWSER=webkit npx -y -p playwright@1.62.1 node .claude/skills/run-dbexplorer/driver.mjs
+```
+
+Keep `$D` somewhere durable (the links point into it), e.g. the session scratchpad. Driving the real window through Broadway's HTML5 client (`http://127.0.0.1:8087`) doesn't work as a substitute: WebKit paints nothing there unless `WEBKIT_DISABLE_COMPOSITING_MODE=1` is set, and even then the layout breaks.
 
 The driver ends by printing either `no console errors/warnings` or the list of problems it saw. **Open the screenshot with Read and look at it.**
 
