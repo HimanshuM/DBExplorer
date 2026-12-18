@@ -354,12 +354,12 @@ button svg {
 
 .top-bar-connection .profile-picker {
   flex: 0 1 230px;
-  min-width: 130px;
+  min-width: 96px;
 }
 
 .top-bar-connection .database-picker {
   flex: 0 1 210px;
-  min-width: 120px;
+  min-width: 96px;
 }
 
 .top-bar-connection .connection-menu,
@@ -2116,24 +2116,9 @@ th:first-child {
     display: none;
   }
 
-  .top-bar .profile-picker span {
+  /* Only the decorative icons; the picker's own label and chevron must stay. */
+  .top-bar .profile-picker-icon {
     display: none;
-  }
-
-  .top-bar .connection-status {
-    min-width: 30px;
-    max-width: 30px;
-    padding: 0;
-    justify-content: center;
-  }
-
-  .top-bar .connection-status span:last-child {
-    display: none;
-  }
-
-  .top-bar .connection-menu,
-  .top-bar .database-menu {
-    min-width: 120px;
   }
 
   .app-titlebar {

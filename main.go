@@ -31,9 +31,12 @@ func main() {
 	connectionAPI, queryAPI, explorerAPI, scriptAPI := buildAPIs(app)
 
 	err := wails.Run(&options.App{
-		Title:     "DB Explorer",
-		Width:     1280,
-		Height:    820,
+		Title:  "DB Explorer",
+		Width:  1280,
+		Height: 820,
+		// Below this the toolbar and panes can no longer lay out sensibly.
+		MinWidth:  600,
+		MinHeight: 420,
 		Frameless: true,
 		BackgroundColour: options.NewRGB(
 			16,
