@@ -1,6 +1,7 @@
 import { domain } from '../wailsjs/go/models';
 import { Select } from './components/Select';
 import { type ProfileFormState } from './types';
+import { environmentOptions, type Environment } from './environment';
 
 export const defaultProfileForm: ProfileFormState = {
   id: '',
@@ -12,6 +13,7 @@ export const defaultProfileForm: ProfileFormState = {
   password: '',
   database: 'postgres',
   sslMode: 'disable',
+  environment: 'dev',
 };
 
 export function ConnectionForm({
@@ -113,6 +115,17 @@ export function ConnectionForm({
           onChange={(value) => onChange('sslMode', value)}
         />
       </label>
+      <label>
+        <span>Environment</span>
+        <Select
+          options={environmentOptions}
+          value={form.environment}
+          disabled={busy}
+          ariaLabel="Environments"
+          className="form-select-menu"
+          onChange={(value) => onChange('environment', value as Environment)}
+        />
+      </label>
       <div className="form-actions">
         <button type="button" onClick={onTest} disabled={busy}>
           {testing ? 'Testing' : 'Test'}
@@ -155,6 +168,7 @@ export function buildProfile(form: ProfileFormState) {
     user: form.user.trim(),
     database: form.database.trim(),
     sslMode: form.sslMode,
+    environment: form.environment,
     options: form.password ? { password: form.password } : {},
   });
 }

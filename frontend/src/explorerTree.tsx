@@ -3,6 +3,7 @@ import type React from 'react';
 import { useState } from 'react';
 import { domain } from '../wailsjs/go/models';
 import { iconForExplorerKind } from './objectIcons';
+import { EnvironmentBadge } from './environment';
 import { type ExplorerTreeNode, type ExplorerTreeNodeKind } from './types';
 
 const CONNECTION_DRAG_MIME = 'application/x-dbx-connection-profile';
@@ -188,6 +189,7 @@ function ExplorerTreeNodeView({
           <span className="explorer-label">
             <span>{node.label}</span>
           </span>
+          {node.kind === 'connection' && node.environment && <EnvironmentBadge environment={node.environment} compact />}
         </button>
         <span className="explorer-actions">{renderNodeActions?.(node)}</span>
       </div>

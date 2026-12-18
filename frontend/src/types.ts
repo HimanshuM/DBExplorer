@@ -1,4 +1,5 @@
 import { domain } from '../wailsjs/go/models';
+import { type Environment } from './environment';
 
 export type ResultState = {
   schema: domain.ResultSchema | null;
@@ -46,6 +47,8 @@ export type EditorTab = {
   activeResultTabID: string;
   running: boolean;
   error: string;
+  /** Prod only: writes allowed for this tab. Never saved, so it resets on restart. */
+  allowWrites?: boolean;
 };
 
 export type ObjectInfoSection = 'overview' | 'ddl' | 'columns' | 'indexes' | 'foreignKeys' | 'references' | 'values' | 'usedBy' | 'functions' | 'data';
@@ -98,6 +101,8 @@ export type ExplorerTreeNode = {
   detail?: string;
   kind: ExplorerTreeNodeKind;
   profileID: string;
+  /** Connection nodes only. */
+  environment?: Environment;
   database?: string;
   schema?: string;
   objectName?: string;
@@ -124,4 +129,5 @@ export type ProfileFormState = {
   password: string;
   database: string;
   sslMode: string;
+  environment: Environment;
 };

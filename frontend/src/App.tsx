@@ -12,6 +12,8 @@ import {
   ChevronsDownUp,
   Copy,
   FileCode2,
+  Lock,
+  LockOpen,
   Pencil,
   Minus,
   Play,
@@ -26,6 +28,7 @@ import type { editor, IRange, languages } from 'monaco-editor';
 import { KeyCode, KeyMod } from 'monaco-editor';
 import {
   CancelJob,
+  CheckRun,
   DisposeJob,
   GetJob,
   GetResultSchema,
@@ -77,6 +80,8 @@ import { ResultTable, resultLabel } from './resultTable';
 import { getSQLExecutionTarget, getSQLStatementAtCursor } from './sqlSelection';
 import { StatusBar, collectJobStatusItems } from './statusBar';
 import { ConnectionDropdown, DatabaseDropdown } from './connectionDropdown';
+import { EnvironmentBadge, isReadOnlyRun, profileEnvironment } from './environment';
+import { RunConfirmationDialog, type RunConfirmationRequest } from './runConfirmation';
 import { LayoutPaneIcon, iconForObjectTabKind } from './objectIcons';
 import {
   type EditorTab,
@@ -121,6 +126,7 @@ import {
 import { formatSQL } from './app/sqlFormatter';
 
 const RESULT_PREVIEW_ROW_LIMIT = 100;
+const SCRIPT_SAVE_ERROR_PREFIX = 'Could not save the script: ';
 const DEFAULT_EXPLORER_PANE_WIDTH = 280;
 const MIN_EXPLORER_PANE_WIDTH = 180;
 const MIN_WORKSPACE_WIDTH = 420;
@@ -160,6 +166,7 @@ function buildConnectionExplorerNodes(
       detail: profile.database || profile.host,
       kind: 'connection',
       profileID: profile.id,
+      environment: profileEnvironment(profile),
       expanded: existing?.expanded ?? false,
       loaded: existing?.loaded ?? false,
       loading: existing?.loading ?? false,
@@ -263,6 +270,9 @@ export default function App() {
   const [deletingProfileID, setDeletingProfileID] = useState('');
   const [connectionMessage, setConnectionMessage] = useState('');
   const [toast, setToast] = useState<ToastState>(null);
+  const [runConfirmation, setRunConfirmation] = useState<RunConfirmationRequest | null>(null);
+  const runConfirmationResolveRef = useRef<((confirmed: boolean) => void) | null>(null);
+  const [checkingRunTabID, setCheckingRunTabID] = useState('');
   const [windowMaximized, setWindowMaximized] = useState(false);
   const [explorerPaneOpen, setExplorerPaneOpen] = useState(true);
   const [resultsPaneOpen, setResultsPaneOpen] = useState(true);
@@ -311,6 +321,7 @@ export default function App() {
     () => profiles.find((profile) => profile.id === activeProfileID) ?? null,
     [activeProfileID, profiles],
   );
+  const activeEnvironment = profileEnvironment(selectedProfile);
   const connectionPickerDisabled = !activeWorkspaceIsQuery || activeTab?.running || profiles.length === 0;
   const databaseOptionsState = activeProfileID ? databaseOptionsByProfileID[activeProfileID] : undefined;
   const selectedDatabase = activeObjectTab?.node.database || activeTab?.database || selectedProfile?.database || '';
@@ -372,6 +383,9 @@ export default function App() {
     if (activeTab.running) {
       return 'A query is already running in this tab.';
     }
+    if (checkingRunTabID === activeTab.id) {
+      return 'Checking the query before running it.';
+    }
     if (connectionStatus.kind !== 'connected') {
       return connectionStatus.detail || 'Connection is not active.';
     }
@@ -379,7 +393,7 @@ export default function App() {
       return 'Select a database before running a query.';
     }
     return '';
-  }, [activeTab, activeWorkspaceIsQuery, connectionStatus, selectedDatabase]);
+  }, [activeTab, activeWorkspaceIsQuery, checkingRunTabID, connectionStatus, selectedDatabase]);
   const runButtonDisabled = Boolean(runDisabledReason);
   const appBodyStyle = explorerPaneOpen
     ? ({
@@ -1660,14 +1674,17 @@ export default function App() {
         return;
       }
 
-      updateTab(tab.id, {
+      // Clear only an error left by an earlier save: other messages in the
+      // results pane (e.g. a blocked run) must survive the autosave.
+      updateTab(tab.id, (current) => ({
+        ...current,
         path: response.path || tab.path,
         title: response.title || tab.title,
         savedSQL: tab.sql,
-        error: '',
-      });
+        error: current.error.startsWith(SCRIPT_SAVE_ERROR_PREFIX) ? '' : current.error,
+      }));
     } catch (err) {
-      updateTab(tab.id, { error: formatError(err) });
+      updateTab(tab.id, { error: `${SCRIPT_SAVE_ERROR_PREFIX}${formatError(err)}` });
     } finally {
       setSavingScriptID('');
     }
@@ -1937,6 +1954,59 @@ export default function App() {
       return;
     }
 
+    if (checkingRunTabID === tab.id) {
+      return;
+    }
+
+    const request = domain.RunQueryRequest.createFrom({
+      profileId: profile.id,
+      database,
+      sql: target.sql,
+      statements: [
+        {
+          startOffset: target.startOffset,
+          endOffset: target.endOffset,
+          text: target.sql,
+        },
+      ],
+      mode: target.mode,
+      limit: RESULT_PREVIEW_ROW_LIMIT,
+      readOnly: isReadOnlyRun(profileEnvironment(profile), tab.allowWrites),
+    });
+
+    // Safety check before anything runs: blocked by a read-only tab, needs
+    // confirmation (with dry-run results), or fine to run straight away.
+    setCheckingRunTabID(tab.id);
+    let check: domain.RunCheck;
+    try {
+      check = await CheckRun(request);
+    } catch (err) {
+      updateTab(tab.id, {
+        activeResultTabID: '',
+        error: `Could not check the query before running it: ${formatError(err)}`,
+      });
+      setResultsPaneOpen(true);
+      return;
+    } finally {
+      setCheckingRunTabID('');
+    }
+
+    if (check.blockedByReadOnly) {
+      updateTab(tab.id, {
+        activeResultTabID: '',
+        error: 'This query modifies data, and this Prod tab is read-only. Turn on "Allow writes" in the toolbar to run it.',
+      });
+      setResultsPaneOpen(true);
+      return;
+    }
+
+    if (check.requiresConfirmation) {
+      const confirmed = await confirmRun({ check, profileName: profile.name || profile.id, database });
+      if (!confirmed) {
+        return;
+      }
+    }
+
     let resultTabID = '';
     if (openInNewResultTab) {
       resultTabCounterRef.current += 1;
@@ -1974,21 +2044,7 @@ export default function App() {
     setResultsPaneOpen(true);
 
     try {
-      const response = await RunQuery(domain.RunQueryRequest.createFrom({
-        profileId: profile.id,
-        database,
-        sql: target.sql,
-        statements: [
-          {
-            startOffset: target.startOffset,
-            endOffset: target.endOffset,
-            text: target.sql,
-          },
-        ],
-        mode: target.mode,
-        limit: RESULT_PREVIEW_ROW_LIMIT,
-        readOnly: true,
-      }));
+      const response = await RunQuery(request);
 
       const queuedJob = domain.JobSummary.createFrom({
         jobId: response.jobId,
@@ -2023,6 +2079,19 @@ export default function App() {
         });
       }
     }
+  }
+
+  function confirmRun(confirmation: RunConfirmationRequest): Promise<boolean> {
+    return new Promise((resolve) => {
+      runConfirmationResolveRef.current = resolve;
+      setRunConfirmation(confirmation);
+    });
+  }
+
+  function settleRunConfirmation(confirmed: boolean) {
+    runConfirmationResolveRef.current?.(confirmed);
+    runConfirmationResolveRef.current = null;
+    setRunConfirmation(null);
   }
 
   async function handleRun() {
@@ -2571,7 +2640,7 @@ export default function App() {
   }, [tabs, objectTabs]);
 
   return (
-    <main className="app-shell">
+    <main className={`app-shell${activeEnvironment === 'prod' ? ' env-prod' : ''}`}>
       <header className="app-titlebar">
         <div className="titlebar-left">
           <img className="app-title-icon" src={appIconURL} alt="DB Explorer" />
@@ -2867,6 +2936,21 @@ export default function App() {
                 <span className="connection-status-dot" />
                 <span>{connectionStatus.label}</span>
               </div>
+              {selectedProfile && <EnvironmentBadge environment={activeEnvironment} />}
+              {activeWorkspaceIsQuery && activeTab && activeEnvironment === 'prod' && (
+                <button
+                  type="button"
+                  className={`allow-writes${activeTab.allowWrites ? ' on' : ''}`}
+                  aria-pressed={Boolean(activeTab.allowWrites)}
+                  onClick={() => updateTab(activeTab.id, { allowWrites: !activeTab.allowWrites })}
+                  title={activeTab.allowWrites
+                    ? 'Writes are allowed in this tab; each one asks for confirmation. Click to make the tab read-only again.'
+                    : 'This Prod tab is read-only. Click to allow writes in this tab only.'}
+                >
+                  {activeTab.allowWrites ? <LockOpen size={14} strokeWidth={2} /> : <Lock size={14} strokeWidth={2} />}
+                  <span>{activeTab.allowWrites ? 'Writes allowed' : 'Read-only'}</span>
+                </button>
+              )}
             </div>
             <div className="top-bar-spacer" />
           </header>
@@ -3113,6 +3197,13 @@ export default function App() {
             <X size={14} strokeWidth={2} />
           </button>
         </div>
+      )}
+      {runConfirmation && (
+        <RunConfirmationDialog
+          request={runConfirmation}
+          onConfirm={() => settleRunConfirmation(true)}
+          onCancel={() => settleRunConfirmation(false)}
+        />
       )}
     </main>
   );

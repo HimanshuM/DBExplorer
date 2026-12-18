@@ -1,5 +1,6 @@
 import { domain } from '../../wailsjs/go/models';
 import { type ProfileFormState } from '../types';
+import { profileEnvironment } from '../environment';
 
 export function preferredDatabase(current: string, profileDatabase: string, databases: string[]) {
   if (current && (databases.length === 0 || databases.includes(current))) {
@@ -22,5 +23,6 @@ export function profileToForm(profile: domain.ConnProfile): ProfileFormState {
     password: profile.options?.password ?? '',
     database: profile.database,
     sslMode: profile.sslMode || 'disable',
+    environment: profileEnvironment(profile),
   };
 }
