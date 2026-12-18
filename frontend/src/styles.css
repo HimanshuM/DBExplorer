@@ -1984,6 +1984,55 @@ th:first-child {
   white-space: nowrap;
 }
 
+.status-connection {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  padding-left: 12px;
+  color: #8b96a8;
+  white-space: nowrap;
+}
+
+.status-connection-name {
+  color: #c7d0df;
+  font-weight: 500;
+}
+
+.status-connection-part {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status-connection-part::before {
+  margin-right: 8px;
+  color: #4a5464;
+  content: '·';
+}
+
+.status-bar {
+  container: statusbar / inline-size;
+}
+
+@container statusbar (max-width: 900px) {
+  .status-connection-address {
+    display: none;
+  }
+}
+
+@container statusbar (max-width: 700px) {
+  .status-connection-version {
+    display: none;
+  }
+}
+
+.tab-save-error {
+  display: inline-flex;
+  color: #f0c76e;
+}
+
 .status-indicator {
   width: 7px;
   height: 7px;

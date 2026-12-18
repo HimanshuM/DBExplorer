@@ -27,6 +27,7 @@ import {
   Square,
   SquarePen,
   Trash2,
+  TriangleAlert,
   X,
 } from 'lucide-react';
 import type { editor, IRange, languages } from 'monaco-editor';
@@ -52,6 +53,7 @@ import {
   ListDatabases as ListExplorerDatabases,
   ListSchemaObjects as ListExplorerSchemaObjects,
   ListSchemas as ListExplorerSchemas,
+  ServerInfo as GetServerInfo,
 } from '../wailsjs/go/api/ExplorerAPI';
 import {
   LoadWorkspace,
@@ -71,6 +73,13 @@ import { ConfirmDialog, type ConfirmRequest } from './components/Dialog';
 import { ContextMenu, type ContextMenuItem, type ContextMenuState } from './components/ContextMenu';
 import { ErrorMessage, describeConnectionError } from './connectionErrors';
 import {
+  loadExpandedSubtree,
+  nextTreeExpansion,
+  readTreeExpansion,
+  writeTreeExpansion,
+  type TreeExpansionState,
+} from './treeState';
+import {
   collapseExplorerNodes,
   ExplorerTree,
   explorerNodeID,
@@ -83,10 +92,10 @@ import {
 } from './explorerTree';
 import { formatError, jobStatusError, quoteIdentifier, sqlName } from './format';
 import { ObjectInfoWorkspace, objectKindLabel, type ObjectLinkTarget } from './objectInfo';
-import { createEditorTab, terminalStatuses } from './queryTabs';
+import { createEditorTab, tabDisplayTitle, tabTooltip, terminalStatuses } from './queryTabs';
 import { ResultTable, resultLabel } from './resultTable';
 import { getSQLExecutionTarget, getSQLStatementAtCursor } from './sqlSelection';
-import { StatusBar, collectJobStatusItems } from './statusBar';
+import { StatusBar, collectJobStatusItems, type StatusBarConnection } from './statusBar';
 import { ConnectionDropdown, DatabaseDropdown } from './connectionDropdown';
 import { EnvironmentBadge, isReadOnlyRun, profileEnvironment } from './environment';
 import { RunConfirmationDialog, type RunConfirmationRequest } from './runConfirmation';
@@ -144,6 +153,11 @@ const MIN_EDITOR_HEIGHT = 180;
 const RESIZE_KEYBOARD_STEP = 16;
 const PANE_SIZE_STORAGE_KEY = 'db-explorer:pane-sizes:v1';
 
+/** The message of a failed script save shown on a query tab, or ''. */
+function tabSaveError(tab: EditorTab) {
+  return tab.error.startsWith(SCRIPT_SAVE_ERROR_PREFIX) ? tab.error : '';
+}
+
 function clamp(value: number, minimum: number, maximum: number) {
   return Math.min(Math.max(value, minimum), maximum);
 }
@@ -151,6 +165,7 @@ function clamp(value: number, minimum: number, maximum: number) {
 function buildConnectionExplorerNodes(
   profiles: domain.ConnProfile[],
   currentNodes: ExplorerTreeNode[],
+  storedExpansion: TreeExpansionState = {},
 ): ExplorerTreeNode[] {
   const sortedProfiles = [...profiles].sort((left, right) => {
     const leftFolder = (left.folder ?? '').trim();
@@ -197,7 +212,7 @@ function buildConnectionExplorerNodes(
         label: folderName,
         kind: 'folder',
         profileID: '',
-        expanded: existingFolder?.expanded ?? true,
+        expanded: existingFolder?.expanded ?? storedExpansion[folderID] ?? true,
         loaded: true,
         loading: false,
         children: [],
@@ -262,6 +277,8 @@ export default function App() {
   const scriptAutosaveTimeoutRef = useRef<number | null>(null);
   const selectedProfileIDRef = useRef('');
   const pendingRunTabIDRef = useRef('');
+  const treeExpansionRef = useRef<TreeExpansionState>(readTreeExpansion());
+  const treeRestoreStartedRef = useRef(false);
   const quickOpenInputRef = useRef<HTMLInputElement | null>(null);
   const quickOpenListRef = useRef<HTMLDivElement | null>(null);
   const [tabs, setTabs] = useState<EditorTab[]>(() => [createEditorTab(1)]);
@@ -283,6 +300,9 @@ export default function App() {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [editorMountCount, setEditorMountCount] = useState(0);
   const [explorerFilter, setExplorerFilter] = useState('');
+  /** Bumped to make the toolbar reconnect the active connection. */
+  const [connectionRetryCount, setConnectionRetryCount] = useState(0);
+  const [serverInfoByProfileID, setServerInfoByProfileID] = useState<Record<string, domain.ServerInfo>>({});
   const [toast, setToast] = useState<ToastState>(null);
   const [runConfirmation, setRunConfirmation] = useState<RunConfirmationRequest | null>(null);
   const runConfirmationResolveRef = useRef<((confirmed: boolean) => void) | null>(null);
@@ -387,6 +407,19 @@ export default function App() {
       kind: 'connected',
     };
   }, [activeWorkspaceIsQuery, databaseOptionsState, loadingProfiles, selectedDatabase, selectedProfile]);
+  const statusBarConnection = useMemo<StatusBarConnection | null>(() => {
+    if (!selectedProfile || connectionStatus.kind !== 'connected') {
+      return null;
+    }
+    const info = serverInfoByProfileID[selectedProfile.id];
+    return {
+      name: selectedProfile.name || selectedProfile.id,
+      environment: profileEnvironment(selectedProfile),
+      database: selectedDatabase,
+      address: `${info?.user || selectedProfile.user}@${selectedProfile.host}:${selectedProfile.port}`,
+      version: info?.version ?? '',
+    };
+  }, [connectionStatus.kind, selectedDatabase, selectedProfile, serverInfoByProfileID]);
   const runDisabledReason = useMemo(() => {
     if (!activeWorkspaceIsQuery) {
       return 'Open a query tab to run SQL.';
@@ -399,6 +432,9 @@ export default function App() {
     }
     if (checkingRunTabID === activeTab.id) {
       return 'Checking the query before running it.';
+    }
+    if (connectionStatus.kind === 'error') {
+      return `Can't connect: ${describeConnectionError(connectionStatus.detail) ?? connectionStatus.detail}`;
     }
     if (connectionStatus.kind !== 'connected') {
       return connectionStatus.detail || 'Connection is not active.';
@@ -902,7 +938,6 @@ export default function App() {
       } catch (err) {
         if (!canceled) {
           const message = formatError(err);
-          const profileName = profiles.find((profile) => profile.id === activeProfileID)?.name || activeProfileID;
           setDatabaseOptionsByProfileID((current) => ({
             ...current,
             [activeProfileID]: {
@@ -919,13 +954,8 @@ export default function App() {
             error: message,
             children: [],
           }));
-          showErrorToast(`Couldn't connect to "${profileName}". ${describeConnectionError(message) ?? message}`);
-          if (activeTab?.profileID === activeProfileID) {
-            updateTab(activeTab.id, { profileID: '', database: '' });
-          }
-          if (selectedProfileID === activeProfileID) {
-            setSelectedProfileID('');
-          }
+          // The connection stays selected: the toolbar shows the error (with
+          // Retry) and the tree shows it under the connection.
         }
       }
     }
@@ -935,13 +965,87 @@ export default function App() {
     return () => {
       canceled = true;
     };
-  }, [activeWorkspaceIsQuery, activeProfileID]);
+  }, [activeWorkspaceIsQuery, activeProfileID, connectionRetryCount]);
 
   useEffect(() => {
     setExplorerNodes((current) =>
-      buildConnectionExplorerNodes(profiles, current),
+      buildConnectionExplorerNodes(profiles, current, treeExpansionRef.current),
     );
   }, [profiles]);
+
+  // Reopen what was expanded in the tree last time, once the profiles are known.
+  useEffect(() => {
+    // Wait for the tree nodes built from the loaded profiles (a render later).
+    if (loadingProfiles || treeRestoreStartedRef.current || (profiles.length > 0 && explorerNodes.length === 0)) {
+      return;
+    }
+    treeRestoreStartedRef.current = true;
+    const stored = treeExpansionRef.current;
+    const connections: ExplorerTreeNode[] = [];
+    const collect = (list: ExplorerTreeNode[]) => list.forEach((node) => {
+      if (node.kind === 'connection' && stored[node.id] === true) {
+        connections.push(node);
+      }
+      collect(node.children);
+    });
+    collect(explorerNodes);
+
+    for (const connection of connections) {
+      updateExplorerNode(connection.id, (current) => ({ ...current, expanded: true, loading: true, error: '' }));
+      loadExpandedSubtree(connection, stored, loadExplorerChildren)
+        .then((subtree) => updateExplorerNode(connection.id, (current) => ({
+          ...current,
+          children: subtree.children,
+          expanded: true,
+          loaded: true,
+          loading: false,
+          error: '',
+        })))
+        .catch((err) => updateExplorerNode(connection.id, (current) => ({
+          ...current,
+          children: [],
+          expanded: false,
+          loaded: false,
+          loading: false,
+          error: formatError(err),
+        })));
+    }
+  }, [loadingProfiles, explorerNodes, profiles.length]);
+
+  // Remember what is expanded (debounced; not while profiles are loading, when
+  // every saved entry would look like it belonged to a deleted connection).
+  useEffect(() => {
+    if (loadingProfiles) {
+      return;
+    }
+    const timeout = window.setTimeout(() => {
+      const next = nextTreeExpansion(explorerNodes, treeExpansionRef.current, new Set(profiles.map((profile) => profile.id)));
+      treeExpansionRef.current = next;
+      writeTreeExpansion(next);
+    }, 400);
+    return () => window.clearTimeout(timeout);
+  }, [explorerNodes, loadingProfiles, profiles]);
+
+  // Server version for the status bar, read once per connection.
+  useEffect(() => {
+    const profileID = selectedProfile?.id;
+    if (!profileID || connectionStatus.kind !== 'connected' || serverInfoByProfileID[profileID]) {
+      return;
+    }
+    let canceled = false;
+    GetServerInfo(profileID)
+      .then((info) => {
+        if (!canceled) {
+          setServerInfoByProfileID((current) => ({ ...current, [profileID]: info }));
+        }
+      })
+      .catch(() => {
+        // Only decoration: the status bar falls back to the profile's details.
+      });
+    return () => {
+      canceled = true;
+    };
+  }, [connectionStatus.kind, selectedProfile?.id, serverInfoByProfileID]);
 
   useEffect(() => {
     let canceled = false;
@@ -1845,8 +1949,13 @@ export default function App() {
       closeProfileDialog();
       setProfileForm({ ...defaultProfileForm });
       showToast(`Saved "${profile.name}"`, 'info');
-      // Settings may have changed: drop what the tree loaded with the old ones.
+      // Settings may have changed: drop what was loaded with the old ones.
       resetExplorerNode(explorerNodeID('profile', profile.id));
+      setServerInfoByProfileID((current) => {
+        const next = { ...current };
+        delete next[profile.id];
+        return next;
+      });
     } catch (err) {
       setProfileFormError(formatError(err));
     } finally {
@@ -2437,6 +2546,9 @@ export default function App() {
     if (node.kind !== 'folder') {
       void loadExplorerNode(node);
     }
+    if (node.kind === 'connection' && node.profileID === activeProfileID) {
+      setConnectionRetryCount((count) => count + 1);
+    }
   }
 
   /** Forgets what the tree loaded under a node, e.g. after its connection settings changed. */
@@ -2805,7 +2917,7 @@ export default function App() {
               <button
                 type="button"
                 key={tab.id}
-                title={tab.title}
+                title={tabSaveError(tab) ? `${tabTooltip(tab)}\n${tabSaveError(tab)}` : tabTooltip(tab)}
                 className={tab.id === activeWorkspaceTabID ? 'tab active' : 'tab'}
                 onClick={() => {
                   setActiveTabID(tab.id);
@@ -2813,13 +2925,18 @@ export default function App() {
                 }}
               >
                 <span className="tab-icon"><FileCode2 size={15} strokeWidth={1.8} /></span>
-                <span>{tab.title}{tab.sql !== tab.savedSQL ? ' *' : ''}</span>
+                <span>{tabDisplayTitle(tab)}</span>
+                {tabSaveError(tab) && (
+                  <span className="tab-save-error" aria-label="Not saved">
+                    <TriangleAlert size={12} strokeWidth={2.2} />
+                  </span>
+                )}
                 {(tab.running || tab.resultTabs.some((resultTab) => resultTab.running)) && <span className="tab-dot" />}
                 {tabs.length > 1 && (
                   <span
                     role="button"
                     tabIndex={0}
-                    aria-label={`Close ${tab.title}`}
+                    aria-label={`Close ${tabDisplayTitle(tab)}`}
                     className="tab-close"
                     onClick={(event) => {
                       event.stopPropagation();
@@ -3082,15 +3199,28 @@ export default function App() {
                 error={databaseOptionsState?.error ?? ''}
                 onChange={updateActiveDatabase}
               />
-              <div
-                className={`connection-status ${connectionStatus.kind}`}
-                title={connectionStatus.detail || connectionStatus.label}
-                role="status"
-                aria-label={connectionStatus.label}
-              >
-                <span className="connection-status-dot" />
-                <span>{connectionStatus.label}</span>
-              </div>
+              {connectionStatus.kind === 'error' ? (
+                <button
+                  type="button"
+                  className="connection-status error"
+                  title={`${describeConnectionError(connectionStatus.detail) ?? connectionStatus.detail}\nClick to try again.`}
+                  aria-label="Connection error. Retry"
+                  onClick={() => setConnectionRetryCount((count) => count + 1)}
+                >
+                  <span className="connection-status-dot" />
+                  <span>Retry</span>
+                </button>
+              ) : (
+                <div
+                  className={`connection-status ${connectionStatus.kind}`}
+                  title={connectionStatus.detail || connectionStatus.label}
+                  role="status"
+                  aria-label={connectionStatus.label}
+                >
+                  <span className="connection-status-dot" />
+                  <span>{connectionStatus.label}</span>
+                </div>
+              )}
               {selectedProfile && <EnvironmentBadge environment={activeEnvironment} />}
               {activeWorkspaceIsQuery && activeTab && activeEnvironment === 'prod' && (
                 <button
@@ -3351,7 +3481,8 @@ export default function App() {
       <StatusBar
         jobs={jobStatusItems}
         open={statusPanelOpen}
-        onToggle={() => setStatusPanelOpen((current) => !current)}
+        connection={statusBarConnection}
+      onToggle={() => setStatusPanelOpen((current) => !current)}
       />
       {toast && (
         <div className={`toast ${toast.kind}`} role="status" aria-live="polite">

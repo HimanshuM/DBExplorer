@@ -1,5 +1,7 @@
-import { terminalStatuses } from './queryTabs';
+import { tabDisplayTitle, terminalStatuses } from './queryTabs';
 import { domain } from '../wailsjs/go/models';
+import { EnvironmentBadge, type Environment } from './environment';
+import { formatDuration } from './format';
 import {
   type EditorTab,
   type ExplorerTreeNode,
@@ -7,24 +9,38 @@ import {
   type ObjectInfoTab,
 } from './types';
 
+/** The active connection, as the status bar shows it on the right. */
+export type StatusBarConnection = {
+  name: string;
+  environment: Environment;
+  database: string;
+  /** user@host:port */
+  address: string;
+  /** e.g. "PostgreSQL 16.4"; empty until known. */
+  version: string;
+};
+
 export function StatusBar({
   jobs,
   open,
+  connection,
   onToggle,
 }: {
   jobs: JobStatusItem[];
   open: boolean;
+  connection: StatusBarConnection | null;
   onToggle: () => void;
 }) {
   const activeJobs = jobs.filter((job) => !terminalStatuses.has(job.status));
+  const latest = latestJob(jobs);
   const label =
     activeJobs.length > 0
       ? activeJobs.length === 1
-        ? `${activeJobs[0].label}: ${activeJobs[0].status}`
+        ? `${activeJobs[0].label}: running…`
         : `${activeJobs.length} queries running`
-      : jobs.length > 0
-        ? `${jobs[0].label}: ${jobs[0].status}`
-        : 'No query activity';
+      : latest
+        ? jobSummary(latest)
+        : 'No queries run yet';
 
   return (
     <footer className="status-bar">
@@ -38,6 +54,15 @@ export function StatusBar({
         <span className={activeJobs.length > 0 ? 'status-indicator active' : 'status-indicator'} />
         <span>{label}</span>
       </button>
+      {connection && (
+        <div className="status-connection" title={[connection.name, connection.database, connection.address, connection.version].filter(Boolean).join(' · ')}>
+          <EnvironmentBadge environment={connection.environment} compact />
+          <span className="status-connection-name">{connection.name}</span>
+          {connection.database && <span className="status-connection-part">{connection.database}</span>}
+          <span className="status-connection-part status-connection-address">{connection.address}</span>
+          {connection.version && <span className="status-connection-part status-connection-version">{connection.version}</span>}
+        </div>
+      )}
       <div className={open ? 'status-popover open' : 'status-popover'} role="status">
         {jobs.length === 0 ? (
           <div className="status-popover-empty">No queries have run in this workspace.</div>
@@ -93,7 +118,7 @@ export function collectJobStatusItems(
       const job = tab.job;
       jobs.push({
         id: `query:${job.jobId}`,
-        label: tab.title,
+        label: tabDisplayTitle(tab),
         status: job.status,
         database: job.database,
         profileID: job.profileId || tab.profileID,
@@ -114,7 +139,7 @@ export function collectJobStatusItems(
       }
       jobs.push({
         id: `query-result:${job.jobId}`,
-        label: `${tab.title} / ${resultTab.title}`,
+        label: `${tabDisplayTitle(tab)} / ${resultTab.title}`,
         status: job.status,
         database: job.database || resultTab.database,
         profileID: job.profileId || resultTab.profileID || tab.profileID,
@@ -153,6 +178,33 @@ export function collectJobStatusItems(
   });
 
   return [...queryJobs, ...dataJobs];
+}
+
+/** The most recently started job (the list is in tab order, not time order). */
+function latestJob(jobs: JobStatusItem[]) {
+  return jobs.reduce<JobStatusItem | null>(
+    (latest, job) => (!latest || (job.startedAt ?? 0) > (latest.startedAt ?? 0) ? job : latest),
+    null,
+  );
+}
+
+const statusWords: Record<string, string> = {
+  succeeded: 'succeeded',
+  failed: 'failed',
+  canceled: 'canceled',
+  queued: 'queued',
+  running: 'running',
+};
+
+/** e.g. "Query 2: succeeded in 12 ms at 16:12:18". */
+function jobSummary(job: JobStatusItem) {
+  const duration = formatDuration(job.startedAt, job.endedAt);
+  const time = job.endedAt ? formatJobTime(job.endedAt) : '';
+  return [
+    `${job.label}: ${statusWords[job.status] ?? job.status}`,
+    duration ? `in ${duration}` : '',
+    time ? `at ${time}` : '',
+  ].filter(Boolean).join(' ');
 }
 
 function formatJobTime(value?: number) {

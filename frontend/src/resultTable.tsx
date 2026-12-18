@@ -46,7 +46,7 @@ export function ResultTable({
       headerTooltip: column.type.dbTypeName
         ? `${column.name} (${column.type.dbTypeName})`
         : column.name,
-      valueFormatter: ({ value }) => formatCell(value),
+      valueFormatter: ({ value }) => formatCell(value, column.type.category),
     }))
   ), [schema.columns]);
 
@@ -80,6 +80,7 @@ export function ResultTable({
       rowSelection
       zebraRows
       autosizeColumnsOnDataChange
+      showColumnButtonsOnHover
       maxColumnWidth={420}
       noRowsMessage="Query returned no rows"
       theme={resultGridTheme}
@@ -107,9 +108,14 @@ export function resultLabel(rows: domain.GetRowsResponse, job?: domain.JobSummar
   return `Results: ${rows.rows.length} loaded${durationSuffix}`;
 }
 
-function formatCell(value: unknown) {
+function formatCell(value: unknown, category?: string) {
   if (value === null || value === undefined) {
     return 'NULL';
+  }
+  if (category === 'datetime' && typeof value === 'string') {
+    // The backend sends ISO 8601 (which the grid can sort and filter); show it
+    // the way Postgres prints it: a space instead of the "T".
+    return value.replace(/^(\d{4,}-\d{2}-\d{2})T/, '$1 ');
   }
   if (value instanceof Uint8Array) {
     return `<${value.byteLength} bytes>`;
