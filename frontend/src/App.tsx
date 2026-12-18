@@ -2894,12 +2894,15 @@ export default function App() {
             <button
               type="button"
               aria-label="Toggle results pane"
-              aria-pressed={resultsPaneOpen}
-              title="Toggle results pane"
-              className={resultsPaneOpen ? 'active' : undefined}
+              aria-pressed={showResultsPane}
+              title={activeObjectTab ? 'Results pane is only available in query tabs' : 'Toggle results pane'}
+              className={showResultsPane ? 'active' : undefined}
+              // Object tabs show their data themselves, so there is no pane to toggle;
+              // the query tabs' open/closed choice is kept for when you return to one.
+              disabled={Boolean(activeObjectTab)}
               onClick={() => setResultsPaneOpen((current) => !current)}
             >
-              <LayoutPaneIcon pane="bottom" open={resultsPaneOpen} size={16} strokeWidth={1.8} />
+              <LayoutPaneIcon pane="bottom" open={showResultsPane} size={16} strokeWidth={1.8} />
             </button>
             <button
               type="button"
