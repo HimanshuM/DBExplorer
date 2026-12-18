@@ -15,6 +15,9 @@
 //   eval <js>             evaluate in the page and print the JSON result
 //
 // Env: URL (default http://localhost:5177), SHOTS, ROWS (stub row count), HEADED=1.
+//   REAL=1        no stub: drive `wails dev`'s browser endpoint with the live Go
+//                 backend (URL defaults to http://localhost:34115)
+//   CONNECTION    name of the connection `connect` clicks (default "Stub DB")
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -40,7 +43,9 @@ async function loadPlaywright() {
 }
 
 const { chromium } = await loadPlaywright();
-const URL = process.env.URL || 'http://localhost:5177';
+const REAL = process.env.REAL === '1';
+const URL = process.env.URL || (REAL ? 'http://localhost:34115' : 'http://localhost:5177');
+const CONNECTION = process.env.CONNECTION || 'Stub DB';
 const SHOTS = process.env.SHOTS || '/tmp/dbexplorer-shots';
 fs.mkdirSync(SHOTS, { recursive: true });
 
@@ -54,11 +59,13 @@ page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
 page.on('console', (m) => {
   if (m.type() === 'error' || m.type() === 'warning') problems.push(`${m.type()}: ${m.text()}`);
 });
-await page.addInitScript({
-  content: `window.__STUB_ROW_COUNT=${Number(process.env.ROWS) || 500};\n${fs.readFileSync(path.join(here, 'stub.js'), 'utf8')}`,
-});
+if (!REAL) {
+  await page.addInitScript({
+    content: `window.__STUB_ROW_COUNT=${Number(process.env.ROWS) || 500};\n${fs.readFileSync(path.join(here, 'stub.js'), 'utf8')}`,
+  });
+}
 await page.goto(URL);
-await page.getByText('Stub DB').first().waitFor({ timeout: 15000 });
+await page.getByText(CONNECTION).first().waitFor({ timeout: 15000 });
 console.log(`loaded ${URL}`);
 
 try {
@@ -70,7 +77,7 @@ try {
     };
     switch (cmd) {
       case 'connect':
-        await page.getByText('Stub DB').first().click();
+        await page.getByText(CONNECTION).first().click();
         await page.waitForTimeout(800);
         break;
       case 'sql': {

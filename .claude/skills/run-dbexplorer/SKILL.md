@@ -3,24 +3,67 @@ name: run-dbexplorer
 description: Run, start, launch, screenshot, or drive the DBExplorer app (Wails Go backend + React/Vite frontend). Use when asked to try the app, check how the UI or results grid looks, verify a frontend change in the running app, or run DBExplorer's tests.
 ---
 
-DBExplorer is a Wails v2 desktop app: Go backend (`internal/`, `app.go`) plus a React frontend (`frontend/`). On this machine, an agent drives it like this: start the Vite dev server, then run `.claude/skills/run-dbexplorer/driver.mjs`. That script loads the **real frontend** in headless Chromium, with the Wails Go bindings replaced by fake ones in `stub.js`. The stub serves 500 rows of fake data, so you can check the UI and the results grid without the Go side or a database.
+DBExplorer is a Wails v2 desktop app: Go backend (`internal/`, `app.go`) plus a React frontend (`frontend/`). Agents drive it with `.claude/skills/run-dbexplorer/driver.mjs`, a headless-Chromium script that has two modes:
+
+- **Real mode (`REAL=1`):** drives `wails dev`'s browser endpoint (`:34115`) with the live Go backend against a real Postgres. Use this for anything that touches Go: queries, connections, keyring, the explorer.
+- **Stub mode (the default):** drives the Vite dev server (`:5177`) with the Go bindings replaced by `stub.js`, which serves 500 rows of fake data. It needs no Go build and no database, so it's the fastest way to check purely frontend changes such as the results grid, the layout or the theme.
 
 All paths are relative to the repo root.
 
-## What this covers and what it doesn't
-
-- **Covered:** all frontend code. That includes React components, the Monaco editor, `resultTable.tsx` with `@agility-workbench/react-grid`, the theme and the layout. Most UI PRs touch only this.
-- **Not covered:** the Go query path and the Wails event bridge. The full desktop app (`wails dev`, `make dev`) does **not compile here**, because the GTK and WebKit development headers are missing (see Troubleshooting). For Go changes, use `go test`.
-
 ## Prerequisites
 
-Node 22 (nvm), Go with `GOTOOLCHAIN=go1.26.2` (as in the `Makefile`), and Playwright's Chromium in `~/.cache/ms-playwright` (already present here).
+Node 22 (nvm), Go with `GOTOOLCHAIN=go1.26.2` (as in the `Makefile`), Docker, and Playwright's Chromium in `~/.cache/ms-playwright`. Real mode also needs the GTK/WebKitGTK 4.1 development headers (the project builds with the `webkit2_41` tag). On Ubuntu 26.04 these are:
+
+```bash
+sudo apt install libgtk-3-dev libwebkit2gtk-4.1-dev
+for p in gtk+-3.0 webkit2gtk-4.1 libsoup-3.0; do printf "%s: " $p; pkg-config --modversion $p; done
+```
 
 ```bash
 cd frontend && npm install && cd ..
 ```
 
-## Run (agent path)
+## Run (agent path, real backend)
+
+Use a scratch config directory so the user's real `~/.config/db-explorer` (profiles, scripts, workspace) is never touched, and a throwaway Postgres:
+
+```bash
+S=/tmp/dbexplorer-run   # any scratch dir
+docker run -d --rm --name dbexplorer-run-pg -e POSTGRES_PASSWORD=test -p 127.0.0.1:55990:5432 postgres:16-alpine
+mkdir -p $S/config/db-explorer
+cat > $S/config/db-explorer/profiles.json <<'JSON'
+{"version":1,"profiles":[{"id":"dbexplorer-run-profile","name":"Grid Test","kind":"postgres","host":"127.0.0.1","port":55990,"user":"postgres","database":"postgres","sslMode":"disable","options":{"password":"test"}}]}
+JSON
+timeout 30 bash -c 'until docker exec dbexplorer-run-pg pg_isready -q 2>/dev/null; do sleep 1; done'; sleep 2
+docker exec dbexplorer-run-pg psql -U postgres -qc "create table customers as select g as id, 'Customer '||g as name, (random()*10000)::numeric(10,2) as balance, now()-g*interval '1 day' as created_at, g%3=0 as active, case when g%7=0 then null else 'note '||md5(g::text) end as notes from generate_series(1,500) g;"
+
+XDG_CONFIG_HOME=$S/config GOTOOLCHAIN=go1.26.2 nohup wails dev > $S/wails.log 2>&1 &
+echo $! > $S/wails.pid
+timeout 400 bash -c "until curl -sf http://localhost:34115 >/dev/null || grep -q 'Build error' $S/wails.log; do sleep 3; done"
+
+REAL=1 CONNECTION="Grid Test" npx -y -p playwright@1.62.1 node .claude/skills/run-dbexplorer/driver.mjs \
+  connect sql "select * from customers order by id" shot real-results
+```
+
+The first build takes a few minutes. On startup the app moves the profile's plaintext password into the OS keyring (service `db-explorer`, key = profile ID), and the log says `moved 1 saved passwords from the profile file to the keyring`. `wails dev` also opens a desktop window if a display is available.
+
+To stop everything and delete the test keyring entry:
+
+```bash
+kill $(cat $S/wails.pid); sleep 3
+lsof -ti:5177 -sTCP:LISTEN | xargs -r kill; lsof -ti:34115 -sTCP:LISTEN | xargs -r kill
+docker stop dbexplorer-run-pg
+mkdir -p cmd/zz_kclean && cat > cmd/zz_kclean/main.go <<'GO'
+package main
+
+import "dbx/internal/secrets"
+
+func main() { _ = secrets.NewKeyringStore("db-explorer").Delete("dbexplorer-run-profile") }
+GO
+GOTOOLCHAIN=go1.26.2 go run ./cmd/zz_kclean; rm -rf cmd/zz_kclean
+```
+
+## Run (agent path, stub backend)
 
 1. Start the frontend dev server (port 5177, set in `vite.config.ts` / `wails.json`):
 
@@ -54,7 +97,7 @@ npx -y -p playwright@1.62.1 node .claude/skills/run-dbexplorer/driver.mjs \
 | `wait <ms>` | sleep |
 | `eval <js>` | evaluate in the page and print the JSON result |
 
-Env: `URL` (default `http://localhost:5177`), `SHOTS`, `ROWS` (stub row count, default 500), `HEADED=1`.
+Env: `REAL=1` (no stub; `URL` defaults to `http://localhost:34115`), `CONNECTION` (connection name `connect` clicks, default `Stub DB`), `URL` (default `http://localhost:5177`), `SHOTS`, `ROWS` (stub row count, default 500), `HEADED=1`.
 
 The driver ends by printing either `no console errors/warnings` or the list of problems it saw. **Open the screenshot with Read and look at it.**
 
@@ -79,12 +122,14 @@ When a binding has no handler, it returns `null` and logs `stub missing <API> <f
 make dev   # GOTOOLCHAIN=go1.26.2 wails dev -> opens a desktop window, plus http://localhost:34115 with live Go bindings
 ```
 
-This needs the GTK and WebKit headers, which this machine doesn't have. Connection profiles live in `~/.config/db-explorer/profiles.json`. If you want a run that doesn't touch them, set `XDG_CONFIG_HOME=<scratch dir>`.
+Connection profiles live in `~/.config/db-explorer/profiles.json`; passwords live in the OS keyring under the service `db-explorer`.
 
 ## Test
 
 ```bash
 GOTOOLCHAIN=go1.26.2 go test ./...          # api, driver, postgres, service: all ok
+GOTOOLCHAIN=go1.26.2 go test -tags=integration ./internal/postgres ./internal/service   # Docker; ~3 min
+GOTOOLCHAIN=go1.26.2 go test -tags keyringsmoke ./internal/secrets                      # round-trips a throwaway entry in the real OS keyring
 cd frontend && npm run build                # tsc type-check + vite build
 ```
 
@@ -94,9 +139,11 @@ cd frontend && npm run build                # tsc type-check + vite build
 - **`SaveScript` must return `{path, title}`:** the app autosaves the editor tab. If the binding returns `null`, the results pane shows `Cannot read properties of null (reading 'path')`.
 - **Typing into Monaco:** Playwright's `keyboard.type()` gets mangled by autocomplete (`select * from` became `see * fromr`). The driver uses `keyboard.insertText()` and then presses Escape.
 - **Importing Playwright:** `npx -p playwright node script.mjs` doesn't make `playwright` importable from a script outside the npx cache. The driver works around this by locating the package through `node_modules/.bin` on `PATH`.
-- **`wails dev` rewrites `frontend/package.json.md5`:** expect it to show as modified in git afterwards.
+- **`wails dev` rewrites `frontend/package.json.md5` when `package.json` changed:** commit it along with the dependency change.
+- **Monaco's suggestion popup can stay open in screenshots** (e.g. an `INDEX` suggestion after `ORDER BY id`). It's harmless; add `press Escape shot <name>` if it gets in the way.
 
 ## Troubleshooting
 
-- **`Package 'webkit2gtk-4.1' not found` / `gtk+-3.0` / `libsoup-3.0` from `wails dev`, followed by `Build error - exit status 1`:** only the runtime library (`libwebkit2gtk-4.1-0`) is installed, not the development headers. Without sudo, use the agent path above. With sudo, the missing packages are probably `libgtk-3-dev libwebkit2gtk-4.1-dev`; that hasn't been verified on this machine.
-- **`page.goto: net::ERR_CONNECTION_REFUSED at http://localhost:34115/`:** `wails dev` failed to build, so 34115 never started listening (Vite on 5177 is up, though). Point the driver at 5177, which is its default.
+- **`Package 'webkit2gtk-4.1' not found` / `gtk+-3.0` / `libsoup-3.0` from `wails dev`, followed by `Build error - exit status 1`:** the development headers are missing; only the runtime library is installed. An Ubuntu release upgrade removed them on this machine. Install the packages under Prerequisites.
+- **`wails doctor` reports `libwebkit | Unknown | Not Found` even after installing:** this is a false alarm. Wails 2's doctor looks for the old `webkit2gtk-4.0`, which Ubuntu 26.04 doesn't ship. Check `pkg-config --modversion webkit2gtk-4.1` instead.
+- **`page.goto: net::ERR_CONNECTION_REFUSED at http://localhost:34115/`:** the Go build failed, so the dev server on 34115 never started (Vite on 5177 can still be up). Read `$S/wails.log`.
