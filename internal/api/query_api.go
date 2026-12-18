@@ -19,6 +19,12 @@ func (a *QueryAPI) RunQuery(req domain.RunQueryRequest) (domain.RunQueryResponse
 	return a.service.RunQuery(context.Background(), req)
 }
 
+// CheckRun reports, before running req, whether it is blocked by a read-only
+// tab or needs confirmation, with dry-run results for data-modifying statements.
+func (a *QueryAPI) CheckRun(req domain.RunQueryRequest) (domain.RunCheck, error) {
+	return a.service.CheckRun(context.Background(), req)
+}
+
 func (a *QueryAPI) GetJob(profileID domain.ConnProfileID, jobID domain.JobID) (domain.JobSummary, error) {
 	return a.service.GetJob(context.Background(), profileID, jobID)
 }

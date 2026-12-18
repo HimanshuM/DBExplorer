@@ -16,8 +16,9 @@ import (
 )
 
 const (
-	resultSetIDDefault  = domain.ResultSetID("rs_1")
-	pgCodeQueryCanceled = "57014"
+	resultSetIDDefault        = domain.ResultSetID("rs_1")
+	pgCodeQueryCanceled       = "57014"
+	pgCodeReadOnlyTransaction = "25006" // read_only_sql_transaction
 )
 
 type QueryRunner struct {
@@ -147,6 +148,16 @@ func (qr *QueryRunner) RunQuery(ctx context.Context, req domain.RunQueryRequest)
 	if !ok {
 		_ = session.Close()
 		return nil, fmt.Errorf("internal session type assertion failed")
+	}
+
+	// Each job has its own session, so this affects only this job. Postgres then
+	// rejects any write (SQLSTATE 25006). It guards against accidents, not
+	// against a script that deliberately turns it off again.
+	if req.ReadOnly {
+		if _, err := h.conn.Exec(ctx, "set default_transaction_read_only = on"); err != nil {
+			_ = session.Close()
+			return nil, fmt.Errorf("make session read-only: %w", err)
+		}
 	}
 
 	next := atomic.AddUint64(&qr.jobCounter, 1)
@@ -332,6 +343,13 @@ func (qr *QueryRunner) classifyExecutionError(job *Job, err error) (domain.JobSt
 
 	if cancelRequested && isQueryCanceledError(err) {
 		return domain.JobCanceled, &domain.JobError{Code: "query_canceled", Message: err.Error()}
+	}
+	var pgErr *pgconn.PgError
+	if errors.As(err, &pgErr) && pgErr.Code == pgCodeReadOnlyTransaction {
+		return domain.JobFailed, &domain.JobError{
+			Code:    "read_only",
+			Message: "This query tries to modify data, but the tab is read-only, so Postgres rejected it. Turn on \"Allow writes\" for this tab to run it.",
+		}
 	}
 	return domain.JobFailed, &domain.JobError{Code: "query_error", Message: err.Error()}
 }

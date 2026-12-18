@@ -6,6 +6,10 @@ export function CancelJob(arg1, arg2) {
   return window['go']['api']['QueryAPI']['CancelJob'](arg1, arg2);
 }
 
+export function CheckRun(arg1) {
+  return window['go']['api']['QueryAPI']['CheckRun'](arg1);
+}
+
 export function DisposeJob(arg1, arg2) {
   return window['go']['api']['QueryAPI']['DisposeJob'](arg1, arg2);
 }

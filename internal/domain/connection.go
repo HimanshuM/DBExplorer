@@ -5,16 +5,28 @@ type ConnectionKind string
 const ConnectionKindPostgres ConnectionKind = "postgres"
 
 type ConnProfile struct {
-	ID       ConnProfileID     `json:"id"`
-	Name     string            `json:"name"`
-	Folder   string            `json:"folder,omitempty"`
-	Kind     ConnectionKind    `json:"kind"`
-	Host     string            `json:"host"`
-	Port     int               `json:"port"`
-	User     string            `json:"user"`
-	Database string            `json:"database"`
-	SSLMode  string            `json:"sslMode"`
-	Options  map[string]string `json:"options"`
+	ID       ConnProfileID  `json:"id"`
+	Name     string         `json:"name"`
+	Folder   string         `json:"folder,omitempty"`
+	Kind     ConnectionKind `json:"kind"`
+	Host     string         `json:"host"`
+	Port     int            `json:"port"`
+	User     string         `json:"user"`
+	Database string         `json:"database"`
+	SSLMode  string         `json:"sslMode"`
+	// Environment is dev, staging or prod; empty means dev.
+	Environment Environment       `json:"environment,omitempty"`
+	Options     map[string]string `json:"options"`
+}
+
+// EffectiveEnvironment returns the profile's environment, treating unset or
+// unknown values as dev.
+func (p ConnProfile) EffectiveEnvironment() Environment {
+	switch p.Environment {
+	case EnvironmentStaging, EnvironmentProd:
+		return p.Environment
+	}
+	return EnvironmentDev
 }
 
 type ConnectionTestResult struct {

@@ -4,6 +4,8 @@ import {domain} from '../models';
 
 export function CancelJob(arg1:domain.ConnProfileID,arg2:domain.JobID):Promise<void>;
 
+export function CheckRun(arg1:domain.RunQueryRequest):Promise<domain.RunCheck>;
+
 export function DisposeJob(arg1:domain.ConnProfileID,arg2:domain.JobID):Promise<void>;
 
 export function GetJob(arg1:domain.ConnProfileID,arg2:domain.JobID):Promise<domain.JobSummary>;

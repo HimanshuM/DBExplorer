@@ -58,6 +58,12 @@ type QueryRunner interface {
 	DisposeJob(ctx context.Context, jobID domain.JobID) error
 }
 
+// DryRunner is implemented by query runners that can dry-run statements: run
+// them in a transaction that is always rolled back and report their effect.
+type DryRunner interface {
+	DryRun(ctx context.Context, database string, statements []string) ([]domain.DryRunResult, error)
+}
+
 type Explorer interface {
 	ListDatabases(ctx context.Context) ([]domain.ExplorerDatabase, error)
 	ListSchemas(ctx context.Context, database string) ([]domain.ExplorerSchema, error)

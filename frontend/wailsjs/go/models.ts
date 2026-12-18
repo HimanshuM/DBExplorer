@@ -63,6 +63,7 @@ export namespace domain {
 	    user: string;
 	    database: string;
 	    sslMode: string;
+	    environment?: string;
 	    options: Record<string, string>;
 	
 	    static createFrom(source: any = {}) {
@@ -80,6 +81,7 @@ export namespace domain {
 	        this.user = source["user"];
 	        this.database = source["database"];
 	        this.sslMode = source["sslMode"];
+	        this.environment = source["environment"];
 	        this.options = source["options"];
 	    }
 	}
@@ -96,6 +98,76 @@ export namespace domain {
 	        this.ok = source["ok"];
 	        this.message = source["message"];
 	    }
+	}
+	export class ResultSchema {
+	    columns: ColumnDef[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ResultSchema(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.columns = this.convertValues(source["columns"], ColumnDef);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class DryRunResult {
+	    rowsAffected: number;
+	    estimated: boolean;
+	    note?: string;
+	    preview: ResultSchema;
+	    previewRows: any[][];
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new DryRunResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.rowsAffected = source["rowsAffected"];
+	        this.estimated = source["estimated"];
+	        this.note = source["note"];
+	        this.preview = this.convertValues(source["preview"], ResultSchema);
+	        this.previewRows = source["previewRows"];
+	        this.error = source["error"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class ExplorerDatabase {
 	    name: string;
@@ -607,16 +679,30 @@ export namespace domain {
 		    return a;
 		}
 	}
-	export class ResultSchema {
-	    columns: ColumnDef[];
+	
+	
+	export class StatementCheck {
+	    index: number;
+	    text: string;
+	    kind: string;
+	    write: boolean;
+	    risky: boolean;
+	    reason?: string;
+	    dryRun?: DryRunResult;
 	
 	    static createFrom(source: any = {}) {
-	        return new ResultSchema(source);
+	        return new StatementCheck(source);
 	    }
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.columns = this.convertValues(source["columns"], ColumnDef);
+	        this.index = source["index"];
+	        this.text = source["text"];
+	        this.kind = source["kind"];
+	        this.write = source["write"];
+	        this.risky = source["risky"];
+	        this.reason = source["reason"];
+	        this.dryRun = this.convertValues(source["dryRun"], DryRunResult);
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -637,7 +723,44 @@ export namespace domain {
 		    return a;
 		}
 	}
+	export class RunCheck {
+	    environment: string;
+	    readOnly: boolean;
+	    blockedByReadOnly: boolean;
+	    requiresConfirmation: boolean;
+	    statements: StatementCheck[];
 	
+	    static createFrom(source: any = {}) {
+	        return new RunCheck(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.environment = source["environment"];
+	        this.readOnly = source["readOnly"];
+	        this.blockedByReadOnly = source["blockedByReadOnly"];
+	        this.requiresConfirmation = source["requiresConfirmation"];
+	        this.statements = this.convertValues(source["statements"], StatementCheck);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class StatementRange {
 	    startOffset: number;
 	    endOffset: number;
@@ -806,6 +929,7 @@ export namespace domain {
 		    return a;
 		}
 	}
+	
 	
 	
 	
