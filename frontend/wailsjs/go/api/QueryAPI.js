@@ -10,6 +10,10 @@ export function CheckRun(arg1) {
   return window['go']['api']['QueryAPI']['CheckRun'](arg1);
 }
 
+export function CommitTransaction(arg1, arg2) {
+  return window['go']['api']['QueryAPI']['CommitTransaction'](arg1, arg2);
+}
+
 export function DisposeJob(arg1, arg2) {
   return window['go']['api']['QueryAPI']['DisposeJob'](arg1, arg2);
 }
@@ -24,6 +28,14 @@ export function GetResultSchema(arg1, arg2) {
 
 export function GetRows(arg1, arg2) {
   return window['go']['api']['QueryAPI']['GetRows'](arg1, arg2);
+}
+
+export function RollbackAllTransactions() {
+  return window['go']['api']['QueryAPI']['RollbackAllTransactions']();
+}
+
+export function RollbackTransaction(arg1, arg2) {
+  return window['go']['api']['QueryAPI']['RollbackTransaction'](arg1, arg2);
 }
 
 export function RunQuery(arg1) {

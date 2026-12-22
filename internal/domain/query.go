@@ -1,5 +1,7 @@
 package domain
 
+import "errors"
+
 type RunMode string
 
 const (
@@ -27,7 +29,25 @@ type RunQueryRequest struct {
 	// Run inside a transaction that is always rolled back, so the data is left
 	// as it was (Explain Analyze of a write). Safety checks still apply as usual.
 	RollBack bool `json:"rollBack"`
+	// Manual commit: begin a transaction and keep it open after the run, on a
+	// session held until CommitTransaction or RollbackTransaction.
+	ManualCommit bool `json:"manualCommit"`
+	// Run inside this open transaction (from a previous job's summary).
+	TransactionSessionID SessionID `json:"transactionSessionId"`
 }
+
+// TransactionState says whether a manual-commit run left its transaction open.
+type TransactionState string
+
+const (
+	TransactionNone   TransactionState = ""
+	TransactionOpen   TransactionState = "open"
+	TransactionFailed TransactionState = "failed" // a statement failed: only a rollback is possible
+)
+
+// ErrTransactionGone: the transaction's session is gone (closed or lost), so
+// Postgres rolled the transaction back.
+var ErrTransactionGone = errors.New("the transaction is no longer open")
 
 type RunQueryResponse struct {
 	JobID      JobID     `json:"jobId"`
@@ -75,6 +95,10 @@ type JobSummary struct {
 	// Something the user should know about how the run ended, e.g. that it
 	// left a transaction open, which was rolled back.
 	Notice string `json:"notice,omitempty"`
+	// Set when the run left a manual-commit transaction open: pass the session
+	// ID back to keep running in it, or to commit or roll it back.
+	TransactionState     TransactionState `json:"transactionState,omitempty"`
+	TransactionSessionID SessionID        `json:"transactionSessionId,omitempty"`
 }
 
 type GetResultSchemaRequest struct {

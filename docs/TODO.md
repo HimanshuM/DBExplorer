@@ -5,7 +5,7 @@ Everyday usability features that are still missing. The bigger, longer-term dire
 ## Highest value
 
 - [ ] **Edit table data in the results grid.** Edit cells on table tabs, add and delete rows, and show a "pending changes" bar with Review SQL / Apply / Discard. Review SQL goes through the existing dry-run and Prod-confirmation path.
-- [ ] **Explicit transaction mode.** A per-tab autocommit / manual toggle, Commit and Rollback buttons, and a status-bar marker while a transaction is open. Builds on the per-job Postgres session.
+- [x] **Explicit transaction mode.** The toolbar's Auto-commit / Manual commit switch, per tab. In manual mode runs share one transaction, held on its own session, until Commit or Rollback. The status bar shows it while open; closing the tab asks; a page reload rolls back what it can no longer reach.
 - [x] **Explain / Explain Analyze from the editor.** Ctrl+E and Ctrl+Shift+E show a tree of the plan: each node's cost or time and rows, its own share, the slowest node marked, and warnings on big sequential scans and bad row estimates. Explain Analyze runs inside a transaction that is rolled back. First step towards direction 5 in the vision doc.
 - [x] **Generate SQL from the tree.** Right-click a table or view → Generate SQL: SELECT with every column, INSERT, UPDATE and DELETE templates with `:name` parameters, and the CREATE statement. Each opens in a new tab.
 

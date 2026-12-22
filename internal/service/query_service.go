@@ -55,6 +55,33 @@ func (s *QueryService) RunQuery(ctx context.Context, req domain.RunQueryRequest)
 	return domain.RunQueryResponse{JobID: handle.ID(), SessionID: handle.SessionID(), BackendPID: handle.BackendPID()}, nil
 }
 
+// EndTransaction commits or rolls back a manual-commit transaction. It may live
+// on a connection the profile has since replaced, so those are searched too.
+func (s *QueryService) EndTransaction(ctx context.Context, profileID domain.ConnProfileID, sessionID domain.SessionID, commit bool) error {
+	conn, _, err := s.getOrOpenConn(ctx, profileID)
+	if err != nil {
+		return err
+	}
+	for _, candidate := range append([]driver.DriverConn{conn}, s.retiredConns(profileID)...) {
+		runner, ok := candidate.QueryRunner().(driver.TransactionRunner)
+		if ok && runner.HasTransaction(sessionID) {
+			return runner.EndTransaction(ctx, sessionID, commit)
+		}
+	}
+	return fmt.Errorf("%w: its connection was closed, so Postgres rolled it back", domain.ErrTransactionGone)
+}
+
+// RollbackAllTransactions rolls back every open manual-commit transaction.
+func (s *QueryService) RollbackAllTransactions(ctx context.Context) int {
+	count := 0
+	for _, conn := range s.allConns() {
+		if runner, ok := conn.QueryRunner().(driver.TransactionRunner); ok {
+			count += runner.RollbackAll(ctx)
+		}
+	}
+	return count
+}
+
 func (s *QueryService) GetJob(ctx context.Context, profileID domain.ConnProfileID, jobID domain.JobID) (domain.JobSummary, error) {
 	conn, err := s.connForJob(ctx, profileID, jobID)
 	if err != nil {

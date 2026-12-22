@@ -399,6 +399,8 @@ export namespace domain {
 	    error?: JobError;
 	    resultSets: ResultSetSummary[];
 	    notice?: string;
+	    transactionState?: string;
+	    transactionSessionId?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new JobSummary(source);
@@ -415,6 +417,8 @@ export namespace domain {
 	        this.error = this.convertValues(source["error"], JobError);
 	        this.resultSets = this.convertValues(source["resultSets"], ResultSetSummary);
 	        this.notice = source["notice"];
+	        this.transactionState = source["transactionState"];
+	        this.transactionSessionId = source["transactionSessionId"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -859,6 +863,8 @@ export namespace domain {
 	    readOnly: boolean;
 	    continueOnError: boolean;
 	    rollBack: boolean;
+	    manualCommit: boolean;
+	    transactionSessionId: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new RunQueryRequest(source);
@@ -875,6 +881,8 @@ export namespace domain {
 	        this.readOnly = source["readOnly"];
 	        this.continueOnError = source["continueOnError"];
 	        this.rollBack = source["rollBack"];
+	        this.manualCommit = source["manualCommit"];
+	        this.transactionSessionId = source["transactionSessionId"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

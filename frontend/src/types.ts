@@ -61,6 +61,21 @@ export type EditorTab = {
   error: string;
   /** Prod only: writes allowed for this tab. Never saved, so it resets on restart. */
   allowWrites?: boolean;
+  /** Manual commit: runs share one transaction until Commit or Rollback. Never saved. */
+  manualCommit?: boolean;
+  /** The manual-commit transaction this tab has open. */
+  transaction?: OpenTransaction;
+};
+
+export type OpenTransaction = {
+  profileID: string;
+  /** The backend session that holds the transaction. */
+  sessionID: string;
+  /** failed: a statement failed, so only a rollback is possible. */
+  state: 'open' | 'failed';
+  startedAt: number;
+  /** Runs made in it so far. */
+  runs: number;
 };
 
 export type ObjectInfoSection = 'overview' | 'ddl' | 'columns' | 'indexes' | 'foreignKeys' | 'references' | 'values' | 'usedBy' | 'functions' | 'data';

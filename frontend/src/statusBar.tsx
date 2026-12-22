@@ -2,11 +2,13 @@ import { tabDisplayTitle, terminalStatuses } from './queryTabs';
 import { domain } from '../wailsjs/go/models';
 import { EnvironmentBadge, type Environment } from './environment';
 import { formatDuration } from './format';
+import { TransactionMarker } from './transactionControls';
 import {
   type EditorTab,
   type ExplorerTreeNode,
   type JobStatusItem,
   type ObjectInfoTab,
+  type OpenTransaction,
 } from './types';
 
 /** The active connection, as the status bar shows it on the right. */
@@ -24,11 +26,17 @@ export function StatusBar({
   jobs,
   open,
   connection,
+  transaction,
+  otherTransactions = 0,
   onToggle,
 }: {
   jobs: JobStatusItem[];
   open: boolean;
   connection: StatusBarConnection | null;
+  /** The active tab's open transaction. */
+  transaction?: OpenTransaction;
+  /** How many other tabs have one open. */
+  otherTransactions?: number;
   onToggle: () => void;
 }) {
   const activeJobs = jobs.filter((job) => !terminalStatuses.has(job.status));
@@ -54,6 +62,7 @@ export function StatusBar({
         <span className={activeJobs.length > 0 ? 'status-indicator active' : 'status-indicator'} />
         <span>{label}</span>
       </button>
+      <TransactionMarker transaction={transaction} others={otherTransactions} />
       {connection && (
         <div className="status-connection" title={[connection.name, connection.database, connection.address, connection.version].filter(Boolean).join(' · ')}>
           <EnvironmentBadge environment={connection.environment} compact />

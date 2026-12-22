@@ -182,6 +182,7 @@ cd frontend && npm run build                # tsc type-check + vite build
 - **Ctrl+Enter runs only the statement under the cursor** when nothing is selected, so a two-statement script typed on one line runs (and is checked) only the last statement.
 - **Ctrl+Shift+Enter runs the whole script**, one statement after another on one session; the results pane then shows a tab per statement (`.statement-tab`). Clicking the "Continue after errors" box moves focus out of the editor, so refocus it (`document.querySelector('.monaco-editor textarea').focus()`) before pressing a run shortcut.
 - **Ctrl+E explains and Ctrl+Shift+E explains-analyzes the statement at the cursor.** The plan shows as `.plan-table` rows. Explain Analyze runs in a transaction that is rolled back (`RunQueryRequest.RollBack`), so the database is unchanged afterwards.
+- **Manual commit:** `click Auto-commit` switches the tab to manual commit; the toolbar then has `Commit` and `Rollback`, and `.transaction-marker` in the status bar shows the open transaction. Each driver run reloads the page, which rolls back any transaction still open, so test a transaction within one driver run. `pg_stat_activity` rows in `idle in transaction` show what the backend holds.
 - **The stub's `CheckRun` never asks for confirmation.** Stub mode can't show the safety net; use real mode for it.
 - **Monaco's suggestion popup can stay open in screenshots** (e.g. an `INDEX` suggestion after `ORDER BY id`). It's harmless; add `press Escape shot <name>` if it gets in the way.
 

@@ -20,8 +20,11 @@ import {
   PanelBottom,
   PanelLeft,
   Copy,
+  Check,
   FileCode2,
+  GitCommitHorizontal,
   ListTree,
+  Undo2,
   Lock,
   LockOpen,
   PanelTop,
@@ -47,12 +50,16 @@ import { PlanView } from './planView';
 import {
   CancelJob,
   CheckRun,
+  CommitTransaction,
   DisposeJob,
   GetJob,
   GetResultSchema,
   GetRows,
+  RollbackAllTransactions,
+  RollbackTransaction,
   RunQuery,
 } from '../wailsjs/go/api/QueryAPI';
+import { CloseTransactionDialog, TransactionControls } from './transactionControls';
 import {
   DeleteProfile,
   ListProfiles,
@@ -359,6 +366,10 @@ export default function App() {
   const jobOwnersRef = useRef<Map<string, { tabID: string; resultTabID: string }>>(new Map());
   /** Completion events that arrived before RunQuery returned the job's ID to its tab. */
   const earlyCompletedJobsRef = useRef<Map<string, domain.JobSummary>>(new Map());
+  // Jobs run in manual-commit mode, by editor tab: their summaries say whether a transaction is open.
+  const transactionJobsRef = useRef<Map<string, string>>(new Map());
+  const [endingTransactionTabID, setEndingTransactionTabID] = useState('');
+  const [closeTransactionTabID, setCloseTransactionTabID] = useState('');
   /** Query runs waiting to be recorded in the history, by job ID: what was run, and how it ended. */
   const pendingHistoryRef = useRef<Map<string, { run?: Omit<domain.HistoryEntry, 'id' | 'status' | 'durationMs' | 'rowCount' | 'error' | 'startedAt'>; summary?: domain.JobSummary }>>(new Map());
   const quickOpenInputRef = useRef<HTMLInputElement | null>(null);
@@ -463,7 +474,8 @@ export default function App() {
     [activeProfileID, profiles],
   );
   const activeEnvironment = profileEnvironment(selectedProfile);
-  const connectionPickerDisabled = !activeWorkspaceIsQuery || activeTab?.running || profiles.length === 0;
+  // A tab's open transaction lives on one connection and database: switching would strand it.
+  const connectionPickerDisabled = !activeWorkspaceIsQuery || activeTab?.running || profiles.length === 0 || Boolean(activeTab?.transaction);
   const databaseOptionsState = activeProfileID ? databaseOptionsByProfileID[activeProfileID] : undefined;
   const selectedDatabase = activeObjectTab?.node.database || activeTab?.database || selectedProfile?.database || '';
   const databaseOptions = useMemo(() => {
@@ -745,6 +757,9 @@ export default function App() {
     }
 
     void loadWorkspace();
+    // Transactions held by the backend belonged to an earlier page (a reload): nothing
+    // here can commit them, so release their locks now.
+    void RollbackAllTransactions().catch(() => undefined);
 
     return () => {
       canceled = true;
@@ -1321,6 +1336,11 @@ export default function App() {
     function applyCompletedJob(rawSummary: unknown) {
       const summary = domain.JobSummary.createFrom(rawSummary);
       noteHistoryJobEnded(summary);
+      const transactionTabID = transactionJobsRef.current.get(summary.jobId);
+      if (transactionTabID) {
+        transactionJobsRef.current.delete(summary.jobId);
+        applyTransactionState(transactionTabID, summary);
+      }
       const tab = findTabByJobID(summary.jobId);
       if (tab) {
         updateTab(tab.id, {
@@ -1825,6 +1845,53 @@ export default function App() {
     });
   };
 
+  /** A manual-commit job finished: note whether it left the tab's transaction open. */
+  function applyTransactionState(tabID: string, summary: domain.JobSummary) {
+    updateTab(tabID, (current) => {
+      const state = summary.transactionState;
+      if ((state !== 'open' && state !== 'failed') || !summary.transactionSessionId) {
+        return { ...current, transaction: undefined };
+      }
+      const same = current.transaction?.sessionID === summary.transactionSessionId;
+      return {
+        ...current,
+        transaction: {
+          profileID: summary.profileId || current.profileID,
+          sessionID: summary.transactionSessionId,
+          state,
+          startedAt: same ? current.transaction!.startedAt : summary.startedAt || Date.now(),
+          runs: (same ? current.transaction!.runs : 0) + 1,
+        },
+      };
+    });
+  }
+
+  /** Commits or rolls back a tab's open transaction. Resolves true once it is over. */
+  async function endTransaction(tabID: string, commit: boolean) {
+    const tab = tabsRef.current.find((candidate) => candidate.id === tabID);
+    const transaction = tab?.transaction;
+    if (!tab || !transaction || endingTransactionTabID) {
+      return false;
+    }
+    setEndingTransactionTabID(tabID);
+    try {
+      await (commit ? CommitTransaction : RollbackTransaction)(transaction.profileID, transaction.sessionID);
+      showToast(commit ? 'Transaction committed.' : 'Transaction rolled back.', 'info');
+    } catch (err) {
+      const message = formatError(err);
+      if (/still running/.test(message)) {
+        showErrorToast(message);
+        return false;
+      }
+      // Any other failure ends the transaction too: the backend has closed its session.
+      showErrorToast(`${commit ? 'Commit' : 'Rollback'} failed: ${message}`);
+    } finally {
+      setEndingTransactionTabID('');
+    }
+    updateTab(tabID, { transaction: undefined });
+    return true;
+  }
+
   function updateTab(tabID: string, patch: Partial<EditorTab> | ((tab: EditorTab) => EditorTab)) {
     setTabs((current) =>
       current.map((tab) => {
@@ -2079,9 +2146,13 @@ export default function App() {
     setActiveWorkspaceTabID(nextTabID);
   }
 
-  function closeEditorTab(tabID: string) {
+  function closeEditorTab(tabID: string, transactionEnded = false) {
     const tab = tabsRef.current.find((candidate) => candidate.id === tabID);
     if (!tab || tab.running || tab.resultTabs.some((resultTab) => resultTab.running) || tabsRef.current.length <= 1) {
+      return;
+    }
+    if (tab.transaction && !transactionEnded) {
+      setCloseTransactionTabID(tabID);
       return;
     }
 
@@ -2387,7 +2458,11 @@ export default function App() {
       continueOnError,
       // Explain Analyze executes the statement: undo whatever it changed.
       rollBack: explain === 'analyze',
+      // Manual commit: begin (or continue) the tab's transaction. Explain never begins one.
+      manualCommit: Boolean(tab.manualCommit) && !explain,
+      transactionSessionId: tab.transaction?.sessionID ?? '',
     });
+    const inTransaction = request.manualCommit || Boolean(request.transactionSessionId);
 
     // Safety check before anything runs: blocked by a read-only tab, needs
     // confirmation (with dry-run results), or fine to run straight away.
@@ -2461,6 +2536,9 @@ export default function App() {
     try {
       const response = await RunQuery(request);
       jobOwnersRef.current.set(response.jobId, { tabID: tab.id, resultTabID: resultTabID ?? '' });
+      if (inTransaction) {
+        transactionJobsRef.current.set(response.jobId, tab.id);
+      }
       window.setTimeout(() => jobOwnersRef.current.delete(response.jobId), 10 * 60 * 1000);
       noteHistoryRun(response.jobId, {
         profileId: profile.id,
@@ -2473,6 +2551,9 @@ export default function App() {
       const early = earlyCompletedJobsRef.current.get(response.jobId);
       if (early) {
         earlyCompletedJobsRef.current.delete(response.jobId);
+        if (transactionJobsRef.current.delete(response.jobId)) {
+          applyTransactionState(tab.id, early);
+        }
         if (resultTabID) {
           updateQueryResultTab(tab.id, resultTabID, { activeJobID: '', job: early, running: false });
           if (shouldLoadResults(early)) {
@@ -2508,6 +2589,9 @@ export default function App() {
         });
       }
     } catch (err) {
+      if (/no longer open/.test(formatError(err))) {
+        updateTab(tab.id, { transaction: undefined });
+      }
       if (resultTabID) {
         updateQueryResultTab(tab.id, resultTabID, {
           running: false,
@@ -3174,6 +3258,24 @@ export default function App() {
       },
       { id: 'explain', group: 'Query', label: 'Explain the statement', shortcut: 'Ctrl+E', icon: ListTree, disabledReason: runDisabledReason || undefined, run: () => handleExplainRef.current('plan') },
       { id: 'explain-analyze', group: 'Query', label: 'Explain Analyze the statement (runs it)', shortcut: 'Ctrl+Shift+E', icon: ListTree, disabledReason: runDisabledReason || undefined, run: () => handleExplainRef.current('analyze') },
+      {
+        id: 'manual-commit', group: 'Query',
+        label: activeTab?.manualCommit ? 'Switch to auto-commit' : 'Switch to manual commit',
+        icon: GitCommitHorizontal,
+        disabledReason: noQueryTab || (activeTab?.transaction ? 'Commit or roll back the open transaction first.' : undefined),
+        run: () => activeTab && updateTab(activeTab.id, { manualCommit: !activeTab.manualCommit }),
+      },
+      {
+        id: 'commit', group: 'Query', label: 'Commit the transaction', icon: Check,
+        disabledReason: !activeTab?.transaction ? 'No transaction is open in this tab.'
+          : activeTab.transaction.state === 'failed' ? 'The transaction failed: it can only be rolled back.' : undefined,
+        run: () => activeTab && void endTransaction(activeTab.id, true),
+      },
+      {
+        id: 'rollback', group: 'Query', label: 'Roll back the transaction', icon: Undo2,
+        disabledReason: activeTab?.transaction ? undefined : 'No transaction is open in this tab.',
+        run: () => activeTab && void endTransaction(activeTab.id, false),
+      },
       { id: 'run-new-tab', group: 'Query', label: 'Run in a new result tab', shortcut: 'Ctrl+\\', icon: Play, disabledReason: runDisabledReason || undefined, run: () => void handleRunInNewResultTab() },
       { id: 'cancel', group: 'Query', label: 'Cancel the running query', icon: Square, disabledReason: running ? undefined : 'No query is running in this tab.', run: () => void handleCancel() },
       { id: 'new-tab', group: 'Tabs', label: 'New query tab', shortcut: 'Ctrl+T', icon: SquarePen, run: addEditorTab },
@@ -3992,6 +4094,16 @@ export default function App() {
                 <Save size={15} strokeWidth={2} />
                 <span>Save As</span>
               </button>
+              {activeWorkspaceIsQuery && activeTab ? (
+                <TransactionControls
+                  manualCommit={Boolean(activeTab.manualCommit)}
+                  transaction={activeTab.transaction}
+                  running={activeTab.running || activeTab.resultTabs.some((resultTab) => resultTab.running)}
+                  ending={endingTransactionTabID === activeTab.id}
+                  onToggleManualCommit={() => updateTab(activeTab.id, { manualCommit: !activeTab.manualCommit })}
+                  onEnd={(commit) => void endTransaction(activeTab.id, commit)}
+                />
+              ) : null}
             </div>
             <div className="top-bar-connection">
               <ConnectionDropdown
@@ -4038,7 +4150,10 @@ export default function App() {
                   aria-pressed={Boolean(activeTab.allowWrites)}
                   aria-label={activeTab.allowWrites ? 'Writes allowed' : 'Read-only'}
                   onClick={() => updateTab(activeTab.id, { allowWrites: !activeTab.allowWrites })}
-                  title={activeTab.allowWrites
+                  disabled={Boolean(activeTab.transaction)}
+                  title={activeTab.transaction
+                    ? 'The open transaction keeps the mode it began with: commit or roll it back first.'
+                    : activeTab.allowWrites
                     ? 'Writes are allowed in this tab; each one asks for confirmation. Click to make the tab read-only again.'
                     : 'This Prod tab is read-only. Click to allow writes in this tab only.'}
                 >
@@ -4364,7 +4479,9 @@ export default function App() {
         jobs={jobStatusItems}
         open={statusPanelOpen}
         connection={statusBarConnection}
-      onToggle={() => setStatusPanelOpen((current) => !current)}
+        transaction={activeWorkspaceIsQuery ? activeTab?.transaction : undefined}
+        otherTransactions={tabs.filter((tab) => tab.transaction && !(activeWorkspaceIsQuery && tab.id === activeTab?.id)).length}
+        onToggle={() => setStatusPanelOpen((current) => !current)}
       />
       {toast && (
         <div className={`toast ${toast.kind}`} role="status" aria-live="polite">
@@ -4411,6 +4528,25 @@ export default function App() {
           }}
         />
       )}
+      {(() => {
+        const closing = tabs.find((tab) => tab.id === closeTransactionTabID);
+        return closing?.transaction ? (
+          <CloseTransactionDialog
+            title={tabDisplayTitle(closing)}
+            transaction={closing.transaction}
+            ending={endingTransactionTabID === closing.id}
+            onCancel={() => setCloseTransactionTabID('')}
+            onEnd={(commit) => {
+              void endTransaction(closing.id, commit).then((ended) => {
+                setCloseTransactionTabID('');
+                if (ended) {
+                  closeEditorTab(closing.id, true);
+                }
+              });
+            }}
+          />
+        ) : null;
+      })()}
       {runConfirmation && (
         <RunConfirmationDialog
           request={runConfirmation}

@@ -64,6 +64,14 @@ type DryRunner interface {
 	DryRun(ctx context.Context, database string, statements []string) ([]domain.DryRunResult, error)
 }
 
+// TransactionRunner is implemented by query runners that can keep a
+// manual-commit transaction open between runs (RunQueryRequest.ManualCommit).
+type TransactionRunner interface {
+	HasTransaction(id domain.SessionID) bool
+	EndTransaction(ctx context.Context, id domain.SessionID, commit bool) error
+	RollbackAll(ctx context.Context) int
+}
+
 // ServerInfoProvider is implemented by explorers that can describe their server.
 type ServerInfoProvider interface {
 	ServerInfo(ctx context.Context) (domain.ServerInfo, error)

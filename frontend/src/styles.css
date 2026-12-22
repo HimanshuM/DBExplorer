@@ -3475,3 +3475,60 @@ th:first-child {
   color: #d7dde8;
   font-variant-numeric: tabular-nums;
 }
+
+/* Manual-commit transactions */
+.transaction-controls {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: 2px;
+  padding-left: 8px;
+  border-left: 1px solid #272d37;
+}
+
+.transaction-controls button {
+  white-space: nowrap;
+}
+
+.transaction-mode.manual {
+  border-color: #8a6a2c;
+  background: #2f2614;
+  color: #f0c983;
+}
+
+.transaction-mode.manual:hover:not(:disabled) {
+  background: #3a2f18;
+}
+
+.transaction-commit:not(:disabled) {
+  color: #9fe0b0;
+}
+
+.transaction-rollback:not(:disabled) {
+  color: #f4a3a9;
+}
+
+.transaction-marker {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-left: 12px;
+  color: #f0c983;
+  white-space: nowrap;
+}
+
+.transaction-marker.failed {
+  color: #f4a3a9;
+}
+
+.transaction-marker.other {
+  color: #9ba6b8;
+}
+
+.transaction-marker-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #e8b86b;
+}

@@ -28,6 +28,9 @@ type QueryRunner struct {
 	jobCounter     uint64
 	registry       *JobRegistry
 	emitter        JobEventEmitter
+
+	txMu         sync.Mutex
+	transactions map[domain.SessionID]*heldTransaction
 }
 
 type QueryRunnerOption func(*QueryRunner)
@@ -76,6 +79,12 @@ type Job struct {
 	sessionReleased bool
 	disposed        bool
 
+	// Ran in a transaction held open from an earlier job.
+	inHeldTransaction bool
+	// settleSession has run; transactionState is what it found.
+	settled          bool
+	transactionState domain.TransactionState
+
 	// One entry per statement run, parallel to resultSets.
 	results    []jobResult
 	resultSets []domain.ResultSetSummary
@@ -101,6 +110,7 @@ func NewQueryRunner(profile domain.ConnProfile, sm *SessionManager, opts ...Quer
 		sessionManager: sm,
 		registry:       NewJobRegistry(),
 		emitter:        noopJobEventEmitter{},
+		transactions:   make(map[domain.SessionID]*heldTransaction),
 	}
 	for _, opt := range opts {
 		opt(qr)
@@ -147,30 +157,53 @@ func (r *JobRegistry) Delete(jobID domain.JobID) (*Job, bool) {
 }
 
 func (qr *QueryRunner) RunQuery(ctx context.Context, req domain.RunQueryRequest) (driver.JobHandle, error) {
-	session, err := qr.sessionManager.AcquireDedicatedSession(ctx, req.Database)
-	if err != nil {
-		return nil, fmt.Errorf("acquire dedicated session: %w", err)
-	}
-
-	h, ok := session.(*sessionHandle)
-	if !ok {
-		_ = session.Close()
-		return nil, fmt.Errorf("internal session type assertion failed")
-	}
-
-	// Each job has its own session, so this affects only this job. Postgres then
-	// rejects any write (SQLSTATE 25006). It guards against accidents, not
-	// against a script that deliberately turns it off again.
-	if req.ReadOnly {
-		if _, err := h.conn.Exec(ctx, "set default_transaction_read_only = on"); err != nil {
+	var h *sessionHandle
+	held := req.TransactionSessionID != ""
+	// giveBack undoes taking the session when the job can't start.
+	var giveBack func()
+	if held {
+		session, err := qr.claimTransaction(req.TransactionSessionID, req.Database)
+		if err != nil {
+			return nil, err
+		}
+		h = session
+		giveBack = func() { qr.unclaimTransaction(h.info.ID) }
+	} else {
+		session, err := qr.sessionManager.AcquireDedicatedSession(ctx, req.Database)
+		if err != nil {
+			return nil, fmt.Errorf("acquire dedicated session: %w", err)
+		}
+		handle, ok := session.(*sessionHandle)
+		if !ok {
 			_ = session.Close()
-			return nil, fmt.Errorf("make session read-only: %w", err)
+			return nil, fmt.Errorf("internal session type assertion failed")
+		}
+		h = handle
+		giveBack = func() { _ = session.Close() }
+
+		// Each job has its own session, so this affects only this job. Postgres then
+		// rejects any write (SQLSTATE 25006). It guards against accidents, not
+		// against a script that deliberately turns it off again. A held transaction
+		// keeps the mode it began with.
+		if req.ReadOnly {
+			if _, err := h.conn.Exec(ctx, "set default_transaction_read_only = on"); err != nil {
+				giveBack()
+				return nil, fmt.Errorf("make session read-only: %w", err)
+			}
 		}
 	}
-	if req.RollBack {
-		if _, err := h.conn.Exec(ctx, "begin"); err != nil {
-			_ = session.Close()
-			return nil, fmt.Errorf("begin the rolled-back transaction: %w", err)
+
+	var begin string
+	switch {
+	case req.RollBack && held:
+		begin = "savepoint " + rollbackSavepoint
+	case req.RollBack || req.ManualCommit:
+		begin = "begin"
+	}
+	if begin != "" {
+		if _, err := h.conn.Exec(ctx, begin); err != nil {
+			giveBack()
+			return nil, fmt.Errorf("start the transaction: %w", err)
 		}
 	}
 
@@ -191,8 +224,12 @@ func (qr *QueryRunner) RunQuery(ctx context.Context, req domain.RunQueryRequest)
 		resultSets: make([]domain.ResultSetSummary, 0),
 		done:       make(chan struct{}),
 	}
+	job.inHeldTransaction = held
 	if req.RollBack {
 		job.notice = rolledBackNotice
+		if held {
+			job.notice = rolledBackInTransactionNotice
+		}
 	}
 
 	qr.registry.Put(job)
@@ -204,15 +241,14 @@ func (qr *QueryRunner) RunQuery(ctx context.Context, req domain.RunQueryRequest)
 	return &jobHandle{id: jobID, sessionID: h.info.ID, backendPID: h.info.BackendPID}, nil
 }
 
-const rolledBackNotice = "Ran inside a transaction that was rolled back, so no data changed."
+const (
+	rolledBackNotice              = "Ran inside a transaction that was rolled back, so no data changed."
+	rolledBackInTransactionNotice = "Its changes were rolled back; the open transaction is as it was before."
+)
 
 func (qr *QueryRunner) runJob(ctx context.Context, job *Job, session *sessionHandle) {
 	defer func() {
-		if job.request.RollBack {
-			// Closing the session would roll back too; doing it first makes it explicit.
-			_, _ = session.conn.Exec(context.Background(), "rollback")
-		}
-		qr.releaseJobSession(context.Background(), job)
+		qr.finishSession(job, session)
 		closeJobDone(job)
 	}()
 
@@ -233,6 +269,7 @@ func (qr *QueryRunner) runJob(ctx context.Context, job *Job, session *sessionHan
 // runSingleStatement runs the request's SQL as one query.
 func (qr *QueryRunner) runSingleStatement(ctx context.Context, job *Job, session *sessionHandle, startedSnapshot domain.JobSummary) {
 	schema, rows, resultSummary, runErr := qr.executeSingleResultQuery(ctx, session, job.request.SQL, job.request.Limit)
+	qr.settleSession(job, session)
 	if runErr == nil {
 		job.mu.Lock()
 		if !isTerminal(job.status) {
@@ -269,6 +306,7 @@ func (qr *QueryRunner) runStatements(ctx context.Context, job *Job, session *ses
 		canceled := job.cancelRequested
 		job.mu.RUnlock()
 		if canceled {
+			qr.settleSession(job, session)
 			qr.noteOpenTransaction(job, session)
 			qr.emitTerminal(ctx, qr.finishWithError(job, domain.JobCanceled, &domain.JobError{
 				Code:    "query_canceled",
@@ -284,6 +322,7 @@ func (qr *QueryRunner) runStatements(ctx context.Context, job *Job, session *ses
 		if err != nil {
 			status, jobErr := qr.classifyExecutionError(job, err)
 			if status == domain.JobCanceled {
+				qr.settleSession(job, session)
 				qr.noteOpenTransaction(job, session)
 				qr.emitTerminal(ctx, qr.finishWithError(job, status, jobErr))
 				return
@@ -318,6 +357,7 @@ func (qr *QueryRunner) runStatements(ctx context.Context, job *Job, session *ses
 		}
 	}
 
+	qr.settleSession(job, session)
 	qr.noteOpenTransaction(job, session)
 	if firstErr != nil {
 		qr.emitTerminal(ctx, qr.finishWithError(job, domain.JobFailed, firstErr))
@@ -339,8 +379,8 @@ func (qr *QueryRunner) runStatements(ctx context.Context, job *Job, session *ses
 // without COMMIT, or a failure before it): the job's session closes when the
 // job ends, and Postgres then rolls the transaction back.
 func (qr *QueryRunner) noteOpenTransaction(job *Job, session *sessionHandle) {
-	if job.request.RollBack {
-		return // the transaction is ours, and its notice already says so
+	if job.request.RollBack || keepsTransaction(job.request) {
+		return // the transaction is ours (or meant to stay open), and its state says so
 	}
 	var notice string
 	switch session.conn.PgConn().TxStatus() {
@@ -727,7 +767,7 @@ func (j *Job) snapshotLocked() domain.JobSummary {
 		copiedErr = &errCopy
 	}
 
-	return domain.JobSummary{
+	summary := domain.JobSummary{
 		JobID:      j.id,
 		ProfileID:  j.profileID,
 		Database:   j.database,
@@ -738,6 +778,11 @@ func (j *Job) snapshotLocked() domain.JobSummary {
 		ResultSets: resultSets,
 		Notice:     j.notice,
 	}
+	if j.transactionState != domain.TransactionNone {
+		summary.TransactionState = j.transactionState
+		summary.TransactionSessionID = j.sessionID
+	}
+	return summary
 }
 
 func (h *jobHandle) ID() domain.JobID {

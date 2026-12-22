@@ -6,6 +6,8 @@ export function CancelJob(arg1:domain.ConnProfileID,arg2:domain.JobID):Promise<v
 
 export function CheckRun(arg1:domain.RunQueryRequest):Promise<domain.RunCheck>;
 
+export function CommitTransaction(arg1:domain.ConnProfileID,arg2:domain.SessionID):Promise<void>;
+
 export function DisposeJob(arg1:domain.ConnProfileID,arg2:domain.JobID):Promise<void>;
 
 export function GetJob(arg1:domain.ConnProfileID,arg2:domain.JobID):Promise<domain.JobSummary>;
@@ -13,5 +15,9 @@ export function GetJob(arg1:domain.ConnProfileID,arg2:domain.JobID):Promise<doma
 export function GetResultSchema(arg1:domain.ConnProfileID,arg2:domain.GetResultSchemaRequest):Promise<domain.ResultSchema>;
 
 export function GetRows(arg1:domain.ConnProfileID,arg2:domain.GetRowsRequest):Promise<domain.GetRowsResponse>;
+
+export function RollbackAllTransactions():Promise<number>;
+
+export function RollbackTransaction(arg1:domain.ConnProfileID,arg2:domain.SessionID):Promise<void>;
 
 export function RunQuery(arg1:domain.RunQueryRequest):Promise<domain.RunQueryResponse>;

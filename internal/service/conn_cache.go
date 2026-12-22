@@ -137,6 +137,20 @@ func (c *connCache) ProfileDeleted(profileID domain.ConnProfileID) {
 	}
 }
 
+// allConns returns every connection, current and retired.
+func (c *connCache) allConns() []driver.DriverConn {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	var out []driver.DriverConn
+	for _, conn := range c.conns {
+		out = append(out, conn)
+	}
+	for _, list := range c.retired {
+		out = append(out, list...)
+	}
+	return out
+}
+
 // retiredConns returns the replaced connections of a profile, newest first.
 func (c *connCache) retiredConns(profileID domain.ConnProfileID) []driver.DriverConn {
 	c.mu.RLock()
