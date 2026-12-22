@@ -184,6 +184,20 @@ const CONTINUE_ON_ERROR_STORAGE_KEY = 'db-explorer:continue-on-error:v1';
  * Whether a finished job has results to load: a successful one, or a run of
  * several statements, whose statements before a failure or cancel still have results.
  */
+/**
+ * Whether an event's summary is older than the one held: events can arrive out
+ * of order, and a running job's last result-set event can land after its
+ * completion. A finished job never goes back to running.
+ */
+function isStaleJobSummary(current: domain.JobSummary | null | undefined, next: domain.JobSummary) {
+  return Boolean(
+    current
+      && current.jobId === next.jobId
+      && terminalStatuses.has(current.status)
+      && !terminalStatuses.has(next.status),
+  );
+}
+
 function shouldLoadResults(job: domain.JobSummary) {
   return job.status === 'succeeded' || isMultiStatementJob(job);
 }
@@ -1255,6 +1269,9 @@ export default function App() {
       const summary = domain.JobSummary.createFrom(rawSummary);
       const tab = findTabByJobID(summary.jobId);
       if (tab) {
+        if (isStaleJobSummary(tab.job, summary)) {
+          return;
+        }
         updateTab(tab.id, {
           job: summary,
           running: !terminalStatuses.has(summary.status),
@@ -1265,6 +1282,9 @@ export default function App() {
 
       const resultMatch = findResultTabByJobID(summary.jobId);
       if (resultMatch) {
+        if (isStaleJobSummary(resultMatch.resultTab.job, summary)) {
+          return;
+        }
         updateQueryResultTab(resultMatch.tab.id, resultMatch.resultTab.id, {
           job: summary,
           running: !terminalStatuses.has(summary.status),
@@ -1275,6 +1295,9 @@ export default function App() {
 
       const objectTab = findObjectTabByJobID(summary.jobId);
       if (objectTab) {
+        if (isStaleJobSummary(objectTab.dataJob, summary)) {
+          return;
+        }
         updateObjectTab(objectTab.id, {
           dataJob: summary,
           dataRunning: !terminalStatuses.has(summary.status),
@@ -1347,7 +1370,7 @@ export default function App() {
       if (tab) {
         updateTab(tab.id, (current) => ({
           ...current,
-          job: summary,
+          job: isStaleJobSummary(current.job, summary) ? current.job : summary,
           result: {
             ...current.result,
             schema: domain.ResultSchema.createFrom(event.schema),
@@ -1360,7 +1383,7 @@ export default function App() {
       if (resultMatch) {
         updateQueryResultTab(resultMatch.tab.id, resultMatch.resultTab.id, (current) => ({
           ...current,
-          job: summary,
+          job: isStaleJobSummary(current.job, summary) ? current.job : summary,
           result: {
             ...current.result,
             schema: domain.ResultSchema.createFrom(event.schema),
@@ -1373,7 +1396,7 @@ export default function App() {
       if (objectTab) {
         updateObjectTab(objectTab.id, (current) => ({
           ...current,
-          dataJob: summary,
+          dataJob: isStaleJobSummary(current.dataJob, summary) ? current.dataJob : summary,
           data: {
             ...current.data,
             schema: domain.ResultSchema.createFrom(event.schema),
