@@ -1,11 +1,15 @@
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import {
   ColumnType,
   Grid,
   themeDark,
+  type BodyMenuContext,
+  type IGridAPI,
   type ReactColDef,
+  type ReactMenuItem,
 } from '@agility-workbench/react-grid';
 import { domain } from '../wailsjs/go/models';
+import { COPY_FORMAT_LABELS, formatRows, type CopyColumn, type CopyFormat, type CopyTable } from './copyFormats';
 import { formatDuration } from './format';
 
 const ROW_ID_KEY = '__dbExplorerRowId';
@@ -30,13 +34,22 @@ const resultGridTheme = themeDark.withParams({
   cellVerticalPadding: 0,
 });
 
+type GridRow = Record<string, unknown>;
+
 export function ResultTable({
   schema,
   rows,
+  sourceTable,
+  onCopyText,
 }: {
   schema: domain.ResultSchema;
   rows: domain.GetRowsResponse;
+  /** The table the rows come from, when known: INSERT statements then name it. */
+  sourceTable?: CopyTable;
+  /** Puts text on the clipboard; `summary` says what was copied, e.g. "3 rows as CSV". */
+  onCopyText?: (text: string, summary: string) => void;
 }) {
+  const apiRef = useRef<IGridAPI<GridRow> | null>(null);
   const columnDefs = useMemo<ReactColDef[]>(() => (
     schema.columns.map((column, columnIndex) => ({
       colId: `result-column-${columnIndex}`,
@@ -65,6 +78,56 @@ export function ResultTable({
     })
   ), [rows.rowKeys, rows.rows, rows.start, schema.columns]);
 
+  function copyMenuItems(ctx: BodyMenuContext, items: ReactMenuItem[]): ReactMenuItem[] {
+    const api = apiRef.current;
+    if (!api || !onCopyText) {
+      return items;
+    }
+    const scope = copyScope(api, ctx);
+    if (scope.rows.length === 0 || scope.columnIndexes.length === 0) {
+      return items;
+    }
+    const columns: CopyColumn[] = scope.columnIndexes.map((index) => ({
+      name: schema.columns[index].name,
+      category: schema.columns[index].type.category,
+      dbTypeName: schema.columns[index].type.dbTypeName,
+    }));
+    const values = scope.rows.map((row) => scope.columnIndexes.map((index) => row[columnKey(index)]));
+    const rowCount = `${scope.rows.length} ${scope.rows.length === 1 ? 'row' : 'rows'}`;
+    // An IN list is of one column: the selected one, or else the one clicked.
+    const inListIndex = scope.columnIndexes.length === 1 ? scope.columnIndexes[0] : clickedColumnIndex(api, ctx);
+    const copy = (format: CopyFormat, text: string, what = rowCount) => onCopyText(text, `${what} as ${COPY_FORMAT_LABELS[format].replace(/ \(.*\)$/, '')}`);
+
+    const formats: CopyFormat[] = ['tsv', 'csv', 'markdown', 'json', 'insert'];
+    const subMenu: ReactMenuItem[] = formats.map((format) => ({
+      id: `copyAs:${format}`,
+      label: COPY_FORMAT_LABELS[format],
+      onClick: () => copy(format, formatRows(format, columns, values, sourceTable)),
+    }));
+    if (inListIndex !== null) {
+      const column = schema.columns[inListIndex];
+      subMenu.splice(4, 0, {
+        id: 'copyAs:inList',
+        label: `IN list of ${column.name}`,
+        onClick: () => copy(
+          'inList',
+          formatRows(
+            'inList',
+            [{ name: column.name, category: column.type.category, dbTypeName: column.type.dbTypeName }],
+            scope.rows.map((row) => [row[columnKey(inListIndex)]]),
+          ),
+          `${column.name} of ${rowCount}`,
+        ),
+      });
+    }
+
+    const copyAs: ReactMenuItem = { id: 'copyAs', label: `Copy ${scope.label} as`, left: 'icon-copy', subMenu };
+    const afterCopy = items.findIndex((item) => item.id === 'copyWithHeaders');
+    const next = [...items];
+    next.splice(afterCopy >= 0 ? afterCopy + 1 : next.length, 0, copyAs);
+    return next;
+  }
+
   if (schema.columns.length === 0) {
     return <div className="result-placeholder">Query completed without tabular results</div>;
   }
@@ -72,6 +135,8 @@ export function ResultTable({
   return (
     <Grid
       ariaLabel="Query results"
+      apiRef={apiRef}
+      bodyContextMenu={({ ctx, items }) => copyMenuItems(ctx, items)}
       className="result-grid"
       rowData={rowData}
       columnDefs={columnDefs}
@@ -124,6 +189,58 @@ function formatCell(value: unknown, category?: string) {
     return JSON.stringify(value);
   }
   return String(value);
+}
+
+/**
+ * What "Copy as" copies, in the order the grid shows it: the selected rows, or
+ * else a selected range of cells, or else selected columns, or else every row
+ * the filter lets through. Columns are the visible ones unless a range or
+ * columns are selected.
+ */
+function copyScope(api: IGridAPI<GridRow>, ctx: BodyMenuContext) {
+  const visibleColumnIDs = api.getColumns().filter((column) => !column.hidden).map((column) => column.colId);
+  const shownRows: GridRow[] = [];
+  const shownRowIDs: string[] = [];
+  api.forEachNodeAfterFilterAndSort((node) => {
+    if (node.data) {
+      shownRows.push(node.data);
+      shownRowIDs.push(String(node.id));
+    }
+  });
+  const pick = (rowIDs: Set<string>) => shownRows.filter((_, index) => rowIDs.has(shownRowIDs[index]));
+  const indexesOf = (colIDs: Iterable<string>) => {
+    const wanted = new Set(colIDs);
+    return visibleColumnIDs.filter((colID) => wanted.has(colID)).map(resultColumnIndex).filter((index): index is number => index !== null);
+  };
+  const allColumns = indexesOf(visibleColumnIDs);
+  const selection = api.getSelection();
+
+  if (selection.selectedRowIds.length > 0) {
+    const rows = pick(new Set(selection.selectedRowIds));
+    return { rows, columnIndexes: allColumns, label: rows.length === 1 ? 'selected row' : `${rows.length} selected rows` };
+  }
+  const cells = selection.rangeCells ?? [];
+  if (selection.kind === 'range' && cells.length > 1) {
+    const rows = pick(new Set(cells.map((cell) => cell.rowId)));
+    return { rows, columnIndexes: indexesOf(cells.map((cell) => cell.colId)), label: 'selection' };
+  }
+  const selectedColIDs = selection.selectedColIds ?? [];
+  if (selection.kind === 'column' && selectedColIDs.length > 0) {
+    const columnIndexes = indexesOf(selectedColIDs);
+    return { rows: shownRows, columnIndexes, label: columnIndexes.length === 1 ? 'column' : `${columnIndexes.length} columns` };
+  }
+  return { rows: shownRows, columnIndexes: allColumns, label: shownRows.length === 1 ? 'shown row' : `${shownRows.length} shown rows` };
+}
+
+function clickedColumnIndex(api: IGridAPI<GridRow>, ctx: BodyMenuContext) {
+  // The menu context names the clicked column by its instance id.
+  const column = api.getColumns().find((candidate) => candidate.instanceID === ctx.colId || candidate.colId === ctx.colId);
+  return column ? resultColumnIndex(column.colId) : null;
+}
+
+function resultColumnIndex(colID: string): number | null {
+  const match = /^result-column-(\d+)$/.exec(colID);
+  return match ? Number(match[1]) : null;
 }
 
 function columnKey(columnIndex: number) {

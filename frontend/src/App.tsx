@@ -2709,6 +2709,15 @@ export default function App() {
     }
   }
 
+  async function copyResultText(text: string, summary: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast(`Copied ${summary}`, 'info');
+    } catch (err) {
+      showErrorToast(`Could not copy: ${formatError(err)}`);
+    }
+  }
+
   function explorerNodeMenuItems(node: ExplorerTreeNode): ContextMenuItem[] {
     const database = node.database ?? profiles.find((profile) => profile.id === node.profileID)?.database ?? '';
     const refresh: ContextMenuItem = { label: 'Refresh', icon: RefreshCw, onSelect: () => refreshExplorerNode(node) };
@@ -3615,6 +3624,7 @@ export default function App() {
                 onRefreshData={() => void loadObjectData(activeObjectTab)}
                 onDataFilterChange={(dataFilter) => updateObjectTab(activeObjectTab.id, { dataFilter })}
                 onOpenObject={(target) => openLinkedObjectInfo(activeObjectTab, target)}
+                onCopyText={copyResultText}
               />
             ) : (
               <Editor
@@ -3718,7 +3728,7 @@ export default function App() {
               {visibleError ? (
                 <ErrorMessage message={visibleError} />
               ) : visibleResult.schema && visibleResult.rows ? (
-                <ResultTable schema={visibleResult.schema} rows={visibleResult.rows} />
+                <ResultTable schema={visibleResult.schema} rows={visibleResult.rows} onCopyText={copyResultText} />
               ) : (
                 <div className="result-placeholder">
                   {visibleRunning ? (

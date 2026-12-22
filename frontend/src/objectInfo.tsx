@@ -27,12 +27,14 @@ export function ObjectInfoWorkspace({
   onRefreshData,
   onDataFilterChange,
   onOpenObject,
+  onCopyText,
 }: {
   tab: ObjectInfoTab;
   onSectionChange: (section: ObjectInfoSection) => void;
   onRefreshData: () => void;
   onDataFilterChange: (filter: string) => void;
   onOpenObject: (target: ObjectLinkTarget) => void;
+  onCopyText: (text: string, summary: string) => void;
 }) {
   const info = tab.state.info;
   const sections: { id: ObjectInfoSection; label: string; enabled: boolean }[] = [
@@ -81,6 +83,7 @@ export function ObjectInfoWorkspace({
         onRefreshData={onRefreshData}
         onDataFilterChange={onDataFilterChange}
         onOpenObject={onOpenObject}
+        onCopyText={onCopyText}
       />
     </div>
   );
@@ -92,12 +95,14 @@ function ObjectInfoContent({
   onRefreshData,
   onDataFilterChange,
   onOpenObject,
+  onCopyText,
 }: {
   tab: ObjectInfoTab;
   section: ObjectInfoSection;
   onRefreshData: () => void;
   onDataFilterChange: (filter: string) => void;
   onOpenObject: (target: ObjectLinkTarget) => void;
+  onCopyText: (text: string, summary: string) => void;
 }) {
   if (tab.state.loading) {
     return <div className="result-placeholder">Loading object info</div>;
@@ -140,7 +145,12 @@ function ObjectInfoContent({
         {tab.dataError ? (
           <ErrorMessage message={tab.dataError} />
         ) : tab.data.schema && tab.data.rows ? (
-          <ResultTable schema={tab.data.schema} rows={tab.data.rows} />
+          <ResultTable
+            schema={tab.data.schema}
+            rows={tab.data.rows}
+            sourceTable={{ schema: tab.node.schema, name: tab.node.objectName ?? tab.node.label }}
+            onCopyText={onCopyText}
+          />
         ) : (
           <div className="result-placeholder">
             {tab.dataRunning ? 'Waiting for data' : 'Open the data tab to load a preview'}

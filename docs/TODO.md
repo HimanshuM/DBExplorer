@@ -11,7 +11,7 @@ Everyday usability features that are still missing. The bigger, longer-term dire
 
 ## Cheap wins
 
-- [ ] **Copy from the grid in different shapes:** CSV or TSV, Markdown, JSON, an `IN (...)` list, or INSERT statements for the selected rows.
+- [x] **Copy from the grid in different shapes:** CSV or TSV, Markdown, JSON, an `IN (...)` list, or INSERT statements for the selected rows. Right-click the grid → "Copy … as".
 - [ ] **A detail view for one cell or row:** a side panel for long text, pretty-printed JSON and JSONB, and arrays.
 - [ ] **Query parameters:** when the SQL contains `:name` or `$1`, ask for the values before running and remember them per script.
 - [ ] **Snippets / saved queries** with names and tags, separate from scripts.
