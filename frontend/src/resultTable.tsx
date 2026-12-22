@@ -1,4 +1,4 @@
-import { useMemo, useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import {
   ColumnType,
   Grid,
@@ -11,6 +11,7 @@ import {
 import { domain } from '../wailsjs/go/models';
 import { COPY_FORMAT_LABELS, formatRows, type CopyColumn, type CopyFormat, type CopyTable } from './copyFormats';
 import { formatDuration } from './format';
+import { ValuePanel, type ValuePanelMode } from './valuePanel';
 
 const ROW_ID_KEY = '__dbExplorerRowId';
 
@@ -36,6 +37,9 @@ const resultGridTheme = themeDark.withParams({
 
 type GridRow = Record<string, unknown>;
 
+/** Shows or hides the value panel (Ctrl+I, or Cmd+I on macOS). */
+const VALUE_PANEL_CHORD = 'mod+i';
+
 export function ResultTable({
   schema,
   rows,
@@ -50,6 +54,10 @@ export function ResultTable({
   onCopyText?: (text: string, summary: string) => void;
 }) {
   const apiRef = useRef<IGridAPI<GridRow> | null>(null);
+  const [panelOpen, setPanelOpen] = useState(false);
+  const [panelMode, setPanelMode] = useState<ValuePanelMode>('value');
+  // The cell the value panel shows: the grid's focused cell, or a column picked in the row view.
+  const [focus, setFocus] = useState<{ rowId: string; columnIndex: number } | null>(null);
   const columnDefs = useMemo<ReactColDef[]>(() => (
     schema.columns.map((column, columnIndex) => ({
       colId: `result-column-${columnIndex}`,
@@ -77,6 +85,28 @@ export function ResultTable({
       return gridRow;
     })
   ), [rows.rowKeys, rows.rows, rows.start, schema.columns]);
+
+  const focusedRow = useMemo(() => {
+    const gridRow = focus ? rowData.find((candidate) => candidate[ROW_ID_KEY] === focus.rowId) : undefined;
+    return gridRow ? schema.columns.map((_, index) => gridRow[columnKey(index)]) : null;
+  }, [focus, rowData, schema.columns]);
+
+  function bodyMenuItems(ctx: BodyMenuContext, items: ReactMenuItem[]): ReactMenuItem[] {
+    const api = apiRef.current;
+    const columnIndex = api ? clickedColumnIndex(api, ctx) : null;
+    const showValue: ReactMenuItem = {
+      id: 'showValue',
+      label: panelOpen ? 'Hide value panel' : 'Show value',
+      shortcut: VALUE_PANEL_CHORD,
+      onClick: () => {
+        if (!panelOpen && columnIndex !== null) {
+          setFocus({ rowId: ctx.rowId, columnIndex });
+        }
+        setPanelOpen(!panelOpen);
+      },
+    };
+    return [showValue, { isSeparator: true }, ...copyMenuItems(ctx, items)];
+  }
 
   function copyMenuItems(ctx: BodyMenuContext, items: ReactMenuItem[]): ReactMenuItem[] {
     const api = apiRef.current;
@@ -133,34 +163,67 @@ export function ResultTable({
   }
 
   return (
-    <Grid
-      ariaLabel="Query results"
-      apiRef={apiRef}
-      bodyContextMenu={({ ctx, items }) => copyMenuItems(ctx, items)}
-      className="result-grid"
-      rowData={rowData}
-      columnDefs={columnDefs}
-      rowIdKey={ROW_ID_KEY}
-      rowNumbers
-      rowSelection
-      zebraRows
-      autosizeColumnsOnDataChange
-      showColumnButtonsOnHover
-      maxColumnWidth={420}
-      noRowsMessage="Query returned no rows"
-      theme={resultGridTheme}
-      toolbar={{ quickFilter: true, export: true }}
-      columnPanel={{ trigger: 'toolbar' }}
-      defaultColDef={{
-        sortable: true,
-        filter: true,
-        resizable: true,
-        movable: true,
-        groupable: false,
-        aggregatable: false,
-        minWidth: 100,
-      }}
-    />
+    <div className="result-table">
+      <Grid
+        ariaLabel="Query results"
+        apiRef={apiRef}
+        bodyContextMenu={({ ctx, items }) => bodyMenuItems(ctx, items)}
+        onGridReady={(api) => {
+          try {
+            api.registerShortcut({
+              id: 'toggleValuePanel',
+              chord: VALUE_PANEL_CHORD,
+              label: 'Show or hide the value panel',
+              run: () => setPanelOpen((open) => !open),
+            });
+          } catch (err) {
+            // The grid refuses chords it uses itself; the menu item still works.
+            console.warn('value panel shortcut not registered:', err);
+          }
+        }}
+        onFocusChanged={({ next }) => {
+          const columnIndex = next ? resultColumnIndex(next.colId) : null;
+          if (next && columnIndex !== null) {
+            setFocus({ rowId: String(next.rowId), columnIndex });
+          }
+        }}
+        className="result-grid"
+        rowData={rowData}
+        columnDefs={columnDefs}
+        rowIdKey={ROW_ID_KEY}
+        rowNumbers
+        rowSelection
+        zebraRows
+        autosizeColumnsOnDataChange
+        showColumnButtonsOnHover
+        maxColumnWidth={420}
+        noRowsMessage="Query returned no rows"
+        theme={resultGridTheme}
+        toolbar={{ quickFilter: true, export: true }}
+        columnPanel={{ trigger: 'toolbar' }}
+        defaultColDef={{
+          sortable: true,
+          filter: true,
+          resizable: true,
+          movable: true,
+          groupable: false,
+          aggregatable: false,
+          minWidth: 100,
+        }}
+      />
+      {panelOpen ? (
+        <ValuePanel
+          columns={schema.columns}
+          row={focusedRow}
+          columnIndex={focus?.columnIndex ?? null}
+          mode={panelMode}
+          onModeChange={setPanelMode}
+          onColumnChange={(columnIndex) => setFocus((current) => (current ? { ...current, columnIndex } : current))}
+          onCopyText={onCopyText}
+          onClose={() => setPanelOpen(false)}
+        />
+      ) : null}
+    </div>
   );
 }
 
