@@ -792,7 +792,12 @@ export default function App() {
 
     async function loadWorkspace() {
       try {
-        const workspace = await LoadWorkspace();
+        // Profiles too, to drop tabs of deleted connections; fetched together so
+        // the whole workspace is restored in one go (a click can't be undone by a late part).
+        const [workspace, savedProfiles] = await Promise.all([
+          LoadWorkspace(),
+          ListProfiles().catch(() => [] as domain.ConnProfile[]),
+        ]);
         if (canceled) {
           return;
         }
@@ -805,22 +810,9 @@ export default function App() {
             viewStatesRef.current.set(script.id, script.viewState);
           }
         });
-        if (restoredTabs.length > 0) {
-          const activeID = restoredTabs.some((tab) => tab.id === workspace.activeTabId)
-            ? workspace.activeTabId
-            : restoredTabs[0].id;
-          setTabs(restoredTabs);
-          setActiveTabID(activeID);
-          setActiveWorkspaceTabID(activeID);
-          tabCounterRef.current = Math.max(1, ...restoredTabs.map((tab) => queryTabIndex(tab.id)));
-        }
 
         // Object and Activity tabs come back as they were, but load nothing until shown.
-        const savedProfiles = await ListProfiles().catch(() => [] as domain.ConnProfile[]);
         const knownProfiles = new Map(savedProfiles.map((profile) => [profile.id, profile.name || profile.id]));
-        if (canceled) {
-          return;
-        }
         const restoredObjectTabs = (workspace.objectTabs ?? [])
           .filter((saved) => knownProfiles.has(saved.profileId))
           .map(objectTabFromWorkspace);
@@ -832,12 +824,20 @@ export default function App() {
             database: saved.database,
             title: `Activity: ${knownProfiles.get(saved.profileId)}`,
           }));
+
+        if (restoredTabs.length > 0) {
+          const activeID = restoredTabs.some((tab) => tab.id === workspace.activeTabId)
+            ? workspace.activeTabId
+            : restoredTabs[0].id;
+          const front = workspace.activeWorkspaceTabId;
+          const frontIsOther = Boolean(front) && [...restoredObjectTabs, ...restoredActivityTabs].some((tab) => tab.id === front);
+          setTabs(restoredTabs);
+          setActiveTabID(activeID);
+          setActiveWorkspaceTabID(frontIsOther ? front! : activeID);
+          tabCounterRef.current = Math.max(1, ...restoredTabs.map((tab) => queryTabIndex(tab.id)));
+        }
         setObjectTabs(restoredObjectTabs);
         setActivityTabs(restoredActivityTabs);
-        const front = workspace.activeWorkspaceTabId;
-        if (front && [...restoredObjectTabs, ...restoredActivityTabs].some((tab) => tab.id === front)) {
-          setActiveWorkspaceTabID(front);
-        }
       } catch (err) {
         showErrorToast(`Could not restore saved scripts: ${formatError(err)}`);
       } finally {
@@ -1143,6 +1143,7 @@ export default function App() {
     }
 
     let canceled = false;
+    let finished = false;
     setDatabaseOptionsByProfileID((current) => ({
       ...current,
       [activeProfileID]: {
@@ -1204,10 +1205,21 @@ export default function App() {
       }
     }
 
-    void loadDatabases();
+    void loadDatabases().finally(() => {
+      finished = true;
+    });
 
     return () => {
       canceled = true;
+      if (!finished) {
+        // Abandoned (another tab came to the front): clear the flag, or the
+        // profile stays "Connecting" and this never loads again.
+        const profileID = activeProfileID;
+        setDatabaseOptionsByProfileID((current) => (current[profileID]?.loading
+          ? { ...current, [profileID]: { ...current[profileID], loading: false } }
+          : current));
+        updateExplorerNode(explorerNodeID('profile', profileID), (current) => ({ ...current, loading: false }));
+      }
     };
   }, [activeWorkspaceIsQuery, activeProfileID, connectionRetryCount]);
 
