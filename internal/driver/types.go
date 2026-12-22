@@ -72,6 +72,13 @@ type TransactionRunner interface {
 	RollbackAll(ctx context.Context) int
 }
 
+// ActivityProvider is implemented by explorers that can show the server's
+// sessions and locks, and cancel or end a session.
+type ActivityProvider interface {
+	Activity(ctx context.Context, database string) (domain.ActivitySnapshot, error)
+	SignalBackend(ctx context.Context, database string, pid int, terminate bool) error
+}
+
 // ServerInfoProvider is implemented by explorers that can describe their server.
 type ServerInfoProvider interface {
 	ServerInfo(ctx context.Context) (domain.ServerInfo, error)

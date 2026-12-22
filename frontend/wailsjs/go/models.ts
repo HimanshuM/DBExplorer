@@ -1,5 +1,111 @@
 export namespace domain {
 	
+	export class ActivityLock {
+	    pid: number;
+	    lockType: string;
+	    mode: string;
+	    granted: boolean;
+	    relation: string;
+	    database: string;
+	    transaction: string;
+	    user: string;
+	    query: string;
+	    blockedBy: number[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ActivityLock(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.pid = source["pid"];
+	        this.lockType = source["lockType"];
+	        this.mode = source["mode"];
+	        this.granted = source["granted"];
+	        this.relation = source["relation"];
+	        this.database = source["database"];
+	        this.transaction = source["transaction"];
+	        this.user = source["user"];
+	        this.query = source["query"];
+	        this.blockedBy = source["blockedBy"];
+	    }
+	}
+	export class ActivitySession {
+	    pid: number;
+	    user: string;
+	    database: string;
+	    application: string;
+	    client: string;
+	    backendType: string;
+	    state: string;
+	    waitEventType: string;
+	    waitEvent: string;
+	    query: string;
+	    backendStart: number;
+	    xactStart: number;
+	    queryStart: number;
+	    stateChange: number;
+	    blockedBy: number[];
+	    own: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ActivitySession(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.pid = source["pid"];
+	        this.user = source["user"];
+	        this.database = source["database"];
+	        this.application = source["application"];
+	        this.client = source["client"];
+	        this.backendType = source["backendType"];
+	        this.state = source["state"];
+	        this.waitEventType = source["waitEventType"];
+	        this.waitEvent = source["waitEvent"];
+	        this.query = source["query"];
+	        this.backendStart = source["backendStart"];
+	        this.xactStart = source["xactStart"];
+	        this.queryStart = source["queryStart"];
+	        this.stateChange = source["stateChange"];
+	        this.blockedBy = source["blockedBy"];
+	        this.own = source["own"];
+	    }
+	}
+	export class ActivitySnapshot {
+	    serverNow: number;
+	    sessions: ActivitySession[];
+	    locks: ActivityLock[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ActivitySnapshot(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.serverNow = source["serverNow"];
+	        this.sessions = this.convertValues(source["sessions"], ActivitySession);
+	        this.locks = this.convertValues(source["locks"], ActivityLock);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 	export class ColumnType {
 	    dbTypeName: string;
 	    category: string;

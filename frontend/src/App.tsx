@@ -9,6 +9,7 @@ import {
 } from 'react';
 import Editor, { type BeforeMount, type OnMount } from '@monaco-editor/react';
 import {
+  Activity,
   ChevronsDownUp,
   ChevronsLeft,
   ChevronsRight,
@@ -62,6 +63,7 @@ import {
   RunQuery,
 } from '../wailsjs/go/api/QueryAPI';
 import { CloseTransactionDialog, TransactionControls } from './transactionControls';
+import { ActivityView } from './activityView';
 import {
   DeleteProfile,
   ListProfiles,
@@ -138,6 +140,7 @@ import {
   type ExplorerTreeNode,
   type ExplorerTreeNodeKind,
   type JobResultSetEvent,
+  type ActivityTab,
   type ObjectInfoTab,
   type ProfileFormState,
   type QueryResultTab,
@@ -379,6 +382,11 @@ export default function App() {
   const [tabs, setTabs] = useState<EditorTab[]>(() => [createEditorTab(1)]);
   const [activeTabID, setActiveTabID] = useState('query_1');
   const [objectTabs, setObjectTabs] = useState<ObjectInfoTab[]>([]);
+  // Activity tabs: one per connection, showing its server's sessions and locks.
+  const [activityTabs, setActivityTabs] = useState<ActivityTab[]>([]);
+  const activityTabsRef = useRef<ActivityTab[]>([]);
+  activityTabsRef.current = activityTabs;
+  const confirmResolveRef = useRef<((confirmed: boolean) => void) | null>(null);
   const [activeWorkspaceTabID, setActiveWorkspaceTabID] = useState('query_1');
   const [profiles, setProfiles] = useState<domain.ConnProfile[]>([]);
   const [selectedProfileID, setSelectedProfileID] = useState('');
@@ -468,8 +476,9 @@ export default function App() {
     [activeWorkspaceTabID, objectTabs],
   );
 
-  const activeWorkspaceIsQuery = !activeObjectTab;
-  const activeProfileID = activeObjectTab?.node.profileID || activeTab?.profileID || selectedProfileID;
+  const activeActivityTab = activityTabs.find((tab) => tab.id === activeWorkspaceTabID) ?? null;
+  const activeWorkspaceIsQuery = !activeObjectTab && !activeActivityTab;
+  const activeProfileID = activeObjectTab?.node.profileID || activeActivityTab?.profileID || activeTab?.profileID || selectedProfileID;
 
   const selectedProfile = useMemo(
     () => profiles.find((profile) => profile.id === activeProfileID) ?? null,
@@ -479,7 +488,7 @@ export default function App() {
   // A tab's open transaction lives on one connection and database: switching would strand it.
   const connectionPickerDisabled = !activeWorkspaceIsQuery || activeTab?.running || profiles.length === 0 || Boolean(activeTab?.transaction);
   const databaseOptionsState = activeProfileID ? databaseOptionsByProfileID[activeProfileID] : undefined;
-  const selectedDatabase = activeObjectTab?.node.database || activeTab?.database || selectedProfile?.database || '';
+  const selectedDatabase = activeObjectTab?.node.database || activeActivityTab?.database || activeTab?.database || selectedProfile?.database || '';
   const databaseOptions = useMemo(() => {
     const databaseNames = databaseOptionsState?.databases ?? [];
     return uniqueStrings([selectedDatabase, selectedProfile?.database ?? '', ...databaseNames]);
@@ -578,7 +587,7 @@ export default function App() {
     activeResizeHandle ? `resizing-${activeResizeHandle}` : '',
   ].filter(Boolean).join(' ');
   // Object tabs show their data themselves; the query results pane belongs to query tabs.
-  const showResultsPane = resultsPaneOpen && !activeObjectTab;
+  const showResultsPane = resultsPaneOpen && activeWorkspaceIsQuery;
   const workspaceStyle = showResultsPane
     ? ({
       '--results-pane-height': `${resultsPaneHeight}px`,
@@ -2131,6 +2140,7 @@ export default function App() {
     const tabIDs = [
       ...tabsRef.current.map((tab) => tab.id),
       ...objectTabsRef.current.map((tab) => tab.id),
+      ...activityTabsRef.current.map((tab) => tab.id),
     ];
     if (tabIDs.length <= 1) {
       return;
@@ -2219,6 +2229,38 @@ export default function App() {
     if (activeWorkspaceTabIDRef.current === tabID) {
       setActiveWorkspaceTabID(activeTabIDRef.current || remainingTabs[0]?.id || '');
     }
+  }
+
+  /** Opens (or switches to) the connection's Activity tab. */
+  function openActivityTab(profileID: string, database?: string) {
+    const profile = profiles.find((candidate) => candidate.id === profileID);
+    if (!profile) {
+      return;
+    }
+    const id = `activity:${profileID}`;
+    if (!activityTabsRef.current.some((tab) => tab.id === id)) {
+      setActivityTabs((current) => [
+        ...current,
+        { id, profileID, database: database || profile.database, title: `Activity: ${profile.name || profile.id}` },
+      ]);
+    }
+    setActiveWorkspaceTabID(id);
+  }
+
+  function closeActivityTab(tabID: string) {
+    const remaining = activityTabsRef.current.filter((candidate) => candidate.id !== tabID);
+    setActivityTabs(remaining);
+    if (activeWorkspaceTabIDRef.current === tabID) {
+      setActiveWorkspaceTabID(activeTabIDRef.current || remaining[0]?.id || '');
+    }
+  }
+
+  /** The confirm dialog as a promise: true when confirmed. */
+  function askConfirm(request: Omit<ConfirmRequest, 'onConfirm'>) {
+    return new Promise<boolean>((resolve) => {
+      confirmResolveRef.current = resolve;
+      setConfirmRequest({ ...request, onConfirm: () => resolve(true) });
+    });
   }
 
   async function handleToggleMaximize() {
@@ -2323,7 +2365,8 @@ export default function App() {
         return next;
       });
       setObjectTabs((current) => current.filter((tab) => tab.node.profileID !== profile.id));
-      if (activeObjectTab?.node.profileID === profile.id) {
+      setActivityTabs((current) => current.filter((tab) => tab.profileID !== profile.id));
+      if (activeObjectTab?.node.profileID === profile.id || activeActivityTab?.profileID === profile.id) {
         setActiveWorkspaceTabID(activeTabID);
       }
       if (profileForm.id === profile.id) {
@@ -3169,6 +3212,7 @@ export default function App() {
         const busy = savingProfile || testingProfile || deletingProfileID === node.profileID;
         return [
           { label: 'New query', icon: SquarePen, onSelect: () => openQueryTab(node.profileID, profile?.database ?? '') },
+          { label: 'Show activity', icon: Activity, onSelect: () => openActivityTab(node.profileID) },
           refresh,
           { kind: 'separator' },
           { label: 'Edit connection…', icon: Pencil, disabled: !profile || busy, onSelect: () => profile && handleEditProfile(profile) },
@@ -3179,6 +3223,9 @@ export default function App() {
       case 'schema':
         return [
           { label: 'New query', icon: SquarePen, onSelect: () => openQueryTab(node.profileID, database) },
+          ...(node.kind === 'database'
+            ? [{ label: 'Show activity', icon: Activity, onSelect: () => openActivityTab(node.profileID, database) }]
+            : []),
           refresh,
         ];
       case 'group':
@@ -3406,8 +3453,8 @@ export default function App() {
       { id: 'new-tab', group: 'Tabs', label: 'New query tab', shortcut: 'Ctrl+T', icon: SquarePen, run: addEditorTab },
       {
         id: 'close-tab', group: 'Tabs', label: 'Close tab', shortcut: 'Ctrl+W', icon: X,
-        disabledReason: tabs.length <= 1 && !activeObjectTab ? 'The last query tab stays open.' : undefined,
-        run: () => (activeObjectTab ? closeObjectTab(activeObjectTab.id) : closeEditorTab(activeTabID)),
+        disabledReason: tabs.length <= 1 && activeWorkspaceIsQuery ? 'The last query tab stays open.' : undefined,
+        run: () => (activeObjectTab ? closeObjectTab(activeObjectTab.id) : activeActivityTab ? closeActivityTab(activeActivityTab.id) : closeEditorTab(activeTabID)),
       },
       { id: 'next-tab', group: 'Tabs', label: 'Next tab', shortcut: 'Ctrl+Tab', icon: ChevronsRight, run: () => cycleWorkspaceTab(1) },
       { id: 'previous-tab', group: 'Tabs', label: 'Previous tab', shortcut: 'Ctrl+Shift+Tab', icon: ChevronsLeft, run: () => cycleWorkspaceTab(-1) },
@@ -3423,7 +3470,7 @@ export default function App() {
       { id: 'toggle-explorer', group: 'View', label: explorerPaneOpen ? 'Hide the connection tree' : 'Show the connection tree', icon: PanelLeft, run: () => setExplorerPaneOpen((open) => !open) },
       {
         id: 'toggle-results', group: 'View', label: resultsPaneOpen ? 'Hide the results pane' : 'Show the results pane', icon: PanelBottom,
-        disabledReason: activeObjectTab ? 'The results pane is only in query tabs.' : undefined,
+        disabledReason: activeWorkspaceIsQuery ? undefined : 'The results pane is only in query tabs.',
         run: () => setResultsPaneOpen((open) => !open),
       },
       {
@@ -3452,6 +3499,11 @@ export default function App() {
         run: () => insertStatementIntoEditor(snippet.sql),
       })),
       { id: 'collapse-tree', group: 'View', label: 'Collapse the connection tree', icon: ChevronsDownUp, run: () => setExplorerNodes((current) => collapseExplorerNodes(current)) },
+      {
+        id: 'activity', group: 'Connection', label: profileName ? `Show activity on "${profileName}"` : 'Show server activity', icon: Activity,
+        disabledReason: selectedProfile ? undefined : 'Pick a connection first.',
+        run: () => selectedProfile && openActivityTab(selectedProfile.id, selectedDatabase),
+      },
       { id: 'add-connection', group: 'Connection', label: 'Add connection…', icon: Plus, run: () => handleAddConnection() },
       {
         id: 'edit-connection', group: 'Connection', label: profileName ? `Edit connection "${profileName}"…` : 'Edit connection…', icon: Pencil,
@@ -4024,6 +4076,37 @@ export default function App() {
                 </button>
               );
             })}
+            {activityTabs.map((tab) => (
+              <button
+                type="button"
+                key={tab.id}
+                title={`${tab.title} (sessions and locks)`}
+                className={tab.id === activeWorkspaceTabID ? 'tab active object-tab' : 'tab object-tab'}
+                onClick={() => setActiveWorkspaceTabID(tab.id)}
+              >
+                <span className="tab-icon"><Activity size={15} strokeWidth={1.8} /></span>
+                <span>{tab.title}</span>
+                <span
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Close ${tab.title}`}
+                  className="tab-close"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    closeActivityTab(tab.id);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      closeActivityTab(tab.id);
+                    }
+                  }}
+                >
+                  <X size={13} strokeWidth={2} />
+                </span>
+              </button>
+            ))}
             <button type="button" className="new-tab" onClick={addEditorTab} aria-label="New query tab">
               <Plus size={16} strokeWidth={2} />
             </button>
@@ -4045,11 +4128,11 @@ export default function App() {
               type="button"
               aria-label="Toggle results pane"
               aria-pressed={showResultsPane}
-              title={activeObjectTab ? 'Results pane is only available in query tabs' : 'Toggle results pane'}
+              title={activeWorkspaceIsQuery ? 'Toggle results pane' : 'Results pane is only available in query tabs'}
               className={showResultsPane ? 'active' : undefined}
               // Object tabs show their data themselves, so there is no pane to toggle;
               // the query tabs' open/closed choice is kept for when you return to one.
-              disabled={Boolean(activeObjectTab)}
+              disabled={!activeWorkspaceIsQuery}
               onClick={() => setResultsPaneOpen((current) => !current)}
             >
               <LayoutPaneIcon pane="bottom" open={showResultsPane} size={16} strokeWidth={1.8} />
@@ -4291,7 +4374,18 @@ export default function App() {
           </header>
 
           <section className="editor-region">
-            {activeObjectTab ? (
+            {activeActivityTab ? (
+              <ActivityView
+                key={activeActivityTab.id}
+                profileID={activeActivityTab.profileID}
+                profileName={activeActivityTab.title.replace(/^Activity: /, '')}
+                database={activeActivityTab.database}
+                prod={profileEnvironment(profiles.find((profile) => profile.id === activeActivityTab.profileID)) === 'prod'}
+                confirm={askConfirm}
+                onOpenSQL={(sql) => openQueryTab(activeActivityTab.profileID, activeActivityTab.database, sql)}
+                onNotify={showToast}
+              />
+            ) : activeObjectTab ? (
               <ObjectInfoWorkspace
                 tab={activeObjectTab}
                 onSectionChange={(section) => {
@@ -4649,7 +4743,18 @@ export default function App() {
           onClose={() => setSnippetDialog(null)}
         />
       )}
-      {confirmRequest && <ConfirmDialog request={confirmRequest} onClose={() => setConfirmRequest(null)} />}
+      {confirmRequest && (
+        <ConfirmDialog
+          request={confirmRequest}
+          onClose={() => {
+            setConfirmRequest(null);
+            // The dialog closes before it confirms: let a confirm resolve first.
+            const resolve = confirmResolveRef.current;
+            confirmResolveRef.current = null;
+            window.setTimeout(() => resolve?.(false), 0);
+          }}
+        />
+      )}
       {contextMenu && (
         <ContextMenu
           menu={contextMenu}

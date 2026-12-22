@@ -79,6 +79,15 @@ export type OpenTransaction = {
   runs: number;
 };
 
+/** A connection's Activity tab: its server's sessions and locks. */
+export type ActivityTab = {
+  id: string;
+  profileID: string;
+  /** The database the activity queries connect to. */
+  database: string;
+  title: string;
+};
+
 export type ObjectInfoSection = 'overview' | 'ddl' | 'columns' | 'indexes' | 'foreignKeys' | 'references' | 'values' | 'usedBy' | 'functions' | 'data';
 
 export type ObjectInfoTab = {

@@ -23,6 +23,21 @@ func (a *ExplorerAPI) ServerInfo(profileID domain.ConnProfileID) (domain.ServerI
 	return a.service.ServerInfo(context.Background(), profileID)
 }
 
+// GetActivity lists the server's sessions and locks.
+func (a *ExplorerAPI) GetActivity(profileID domain.ConnProfileID, database string) (domain.ActivitySnapshot, error) {
+	return a.service.Activity(context.Background(), profileID, database)
+}
+
+// CancelBackend cancels the query a session is running.
+func (a *ExplorerAPI) CancelBackend(profileID domain.ConnProfileID, database string, pid int) error {
+	return a.service.SignalBackend(context.Background(), profileID, database, pid, false)
+}
+
+// TerminateBackend ends a session, rolling back its open transaction.
+func (a *ExplorerAPI) TerminateBackend(profileID domain.ConnProfileID, database string, pid int) error {
+	return a.service.SignalBackend(context.Background(), profileID, database, pid, true)
+}
+
 func (a *ExplorerAPI) ListSchemas(profileID domain.ConnProfileID, database string) ([]domain.ExplorerSchema, error) {
 	return a.service.ListSchemas(context.Background(), profileID, database)
 }

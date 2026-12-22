@@ -21,7 +21,7 @@ Everyday usability features that are still missing. The bigger, longer-term dire
 
 ## Somewhat larger
 
-- [ ] **Activity view:** live `pg_stat_activity` with cancel and terminate, plus a lock view.
+- [x] **Activity view:** right-click a connection or database → Show activity. Live sessions (refreshed every 2 s) with who waits on whom, long open transactions flagged, Cancel query and Terminate (confirmed), and a Locks view.
 - [ ] **Import CSV into a table**, with column mapping and a dry-run preview.
 - [ ] **SSH tunnels and SSL/TLS settings on connections.**
 - [ ] **Restore the session on restart:** open object tabs, scroll positions and last results (or at least the last query per tab).

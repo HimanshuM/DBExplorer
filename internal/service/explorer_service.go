@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 
 	"dbx/internal/domain"
 	"dbx/internal/driver"
@@ -34,6 +35,40 @@ func (s *ExplorerService) ServerInfo(ctx context.Context, profileID domain.ConnP
 		return domain.ServerInfo{}, nil
 	}
 	return provider.ServerInfo(ctx)
+}
+
+// Activity lists the server's sessions and locks, connected to database (the
+// profile's default when empty).
+func (s *ExplorerService) Activity(ctx context.Context, profileID domain.ConnProfileID, database string) (domain.ActivitySnapshot, error) {
+	provider, database, err := s.activityProvider(ctx, profileID, database)
+	if err != nil {
+		return domain.ActivitySnapshot{}, err
+	}
+	return provider.Activity(ctx, database)
+}
+
+// SignalBackend cancels a session's query, or with terminate ends the session.
+func (s *ExplorerService) SignalBackend(ctx context.Context, profileID domain.ConnProfileID, database string, pid int, terminate bool) error {
+	provider, database, err := s.activityProvider(ctx, profileID, database)
+	if err != nil {
+		return err
+	}
+	return provider.SignalBackend(ctx, database, pid, terminate)
+}
+
+func (s *ExplorerService) activityProvider(ctx context.Context, profileID domain.ConnProfileID, database string) (driver.ActivityProvider, string, error) {
+	conn, profile, err := s.getOrOpenConn(ctx, profileID)
+	if err != nil {
+		return nil, "", err
+	}
+	provider, ok := conn.Explorer().(driver.ActivityProvider)
+	if !ok {
+		return nil, "", fmt.Errorf("this connection can't show activity")
+	}
+	if database == "" {
+		database = profile.Database
+	}
+	return provider, database, nil
 }
 
 func (s *ExplorerService) ListSchemas(ctx context.Context, profileID domain.ConnProfileID, database string) ([]domain.ExplorerSchema, error) {
