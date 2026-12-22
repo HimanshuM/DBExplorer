@@ -45,7 +45,10 @@ select:disabled {
   opacity: 0.55;
 }
 
-input,
+/* Text-like inputs only: checkboxes and radios keep their native look (this
+   used to turn them, including the grid's, into 30px white boxes). :where()
+   keeps the specificity of a bare "input". */
+input:where(:not([type="checkbox"], [type="radio"])),
 select {
   height: 30px;
   border: 1px solid #323946;
@@ -55,10 +58,14 @@ select {
   font: inherit;
 }
 
-input {
+input:where(:not([type="checkbox"], [type="radio"])) {
   min-width: 0;
   width: 100%;
   padding: 0 8px;
+}
+
+input:where([type="checkbox"], [type="radio"]) {
+  accent-color: #5e7ce2;
 }
 
 select {
@@ -1925,10 +1932,7 @@ kbd {
 }
 
 .statement-continue input {
-  width: 13px;
-  height: 13px;
   margin: 0;
-  accent-color: #5e7ce2;
 }
 
 .statement-note {
