@@ -23,6 +23,7 @@ import {
   Copy,
   Check,
   FileCode2,
+  FileUp,
   GitCommitHorizontal,
   ListTree,
   Undo2,
@@ -64,6 +65,7 @@ import {
 } from '../wailsjs/go/api/QueryAPI';
 import { CloseTransactionDialog, TransactionControls } from './transactionControls';
 import { ActivityView } from './activityView';
+import { ImportDialog, type ImportTarget } from './importDialog';
 import {
   DeleteProfile,
   ListProfiles,
@@ -422,6 +424,7 @@ export default function App() {
   const transactionJobsRef = useRef<Map<string, string>>(new Map());
   const [endingTransactionTabID, setEndingTransactionTabID] = useState('');
   const [closeTransactionTabID, setCloseTransactionTabID] = useState('');
+  const [importTarget, setImportTarget] = useState<ImportTarget | null>(null);
   /** Query runs waiting to be recorded in the history, by job ID: what was run, and how it ended. */
   const pendingHistoryRef = useRef<Map<string, { run?: Omit<domain.HistoryEntry, 'id' | 'status' | 'durationMs' | 'rowCount' | 'error' | 'startedAt'>; summary?: domain.JobSummary }>>(new Map());
   const quickOpenInputRef = useRef<HTMLInputElement | null>(null);
@@ -2384,6 +2387,39 @@ export default function App() {
     }
   }
 
+  /** Opens the CSV import dialog for a table, once its columns are known. */
+  async function openImportDialog(profileID: string, database: string, schema: string, table: string) {
+    const profile = profiles.find((candidate) => candidate.id === profileID);
+    if (!profile) {
+      return;
+    }
+    try {
+      const info = await GetTableInfo(profileID, database, schema, table);
+      setImportTarget({
+        profileID,
+        profileName: profile.name || profile.id,
+        prod: profileEnvironment(profile) === 'prod',
+        database: database || profile.database,
+        schema: schema || 'public',
+        table,
+        columns: info.columns ?? [],
+      });
+    } catch (err) {
+      showErrorToast(`Couldn't read the table's columns: ${formatError(err)}`);
+    }
+  }
+
+  /** After an import: say so, and reload the table's open Data view unless it has edits. */
+  function handleImported(target: ImportTarget, rows: number) {
+    setImportTarget(null);
+    showToast(`Imported ${rows.toLocaleString()} ${rows === 1 ? 'row' : 'rows'} into ${target.schema}.${target.table}.`, 'info');
+    objectTabsRef.current
+      .filter((tab) => tab.node.profileID === target.profileID && (tab.node.database || '') === target.database
+        && (tab.node.schema || 'public') === target.schema && (tab.node.objectName ?? tab.node.label) === target.table
+        && tab.data.schema && !hasEdits(tab.dataEdits))
+      .forEach((tab) => void loadObjectData(tab));
+  }
+
   /** Opens (or switches to) the connection's Activity tab. */
   function openActivityTab(profileID: string, database?: string) {
     const profile = profiles.find((candidate) => candidate.id === profileID);
@@ -3449,6 +3485,13 @@ export default function App() {
             label,
             onSelect: () => void openSQLTemplate(node, database, kind),
           });
+          if (node.kind === 'table') {
+            items.push({
+              label: 'Import CSV…',
+              icon: FileUp,
+              onSelect: () => void openImportDialog(node.profileID, database, node.schema ?? 'public', name),
+            });
+          }
           items.push({
             kind: 'submenu',
             label: 'Generate SQL',
@@ -4571,6 +4614,12 @@ export default function App() {
                 onDataFilterChange={(dataFilter) => updateObjectTab(activeObjectTab.id, { dataFilter })}
                 onOpenObject={(target) => openLinkedObjectInfo(activeObjectTab, target)}
                 onCopyText={copyResultText}
+                onImportCSV={activeObjectTab.node.kind === 'table' ? () => void openImportDialog(
+                  activeObjectTab.node.profileID,
+                  activeObjectTab.node.database ?? '',
+                  activeObjectTab.node.schema ?? 'public',
+                  activeObjectTab.node.objectName ?? activeObjectTab.node.label,
+                ) : undefined}
                 dataEditing={{
                   onChange: (change) => updateDataEdits(activeObjectTab.id, change),
                   onApply: () => void applyDataEdits(activeObjectTab),
@@ -4955,6 +5004,13 @@ export default function App() {
           }}
         />
       )}
+      {importTarget ? (
+        <ImportDialog
+          target={importTarget}
+          onClose={() => setImportTarget(null)}
+          onImported={(rows) => handleImported(importTarget, rows)}
+        />
+      ) : null}
       {(() => {
         const closing = tabs.find((tab) => tab.id === closeTransactionTabID);
         return closing?.transaction ? (

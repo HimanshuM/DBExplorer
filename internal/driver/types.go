@@ -2,6 +2,7 @@ package driver
 
 import (
 	"context"
+	"io"
 
 	"dbx/internal/domain"
 )
@@ -77,6 +78,11 @@ type TransactionRunner interface {
 type ActivityProvider interface {
 	Activity(ctx context.Context, database string) (domain.ActivitySnapshot, error)
 	SignalBackend(ctx context.Context, database string, pid int, terminate bool) error
+}
+
+// CSVCopier is implemented by query runners that can bulk-load CSV text with COPY.
+type CSVCopier interface {
+	CopyCSV(ctx context.Context, database string, copySQL string, data io.Reader, dryRun bool) (int64, error)
 }
 
 // ServerInfoProvider is implemented by explorers that can describe their server.

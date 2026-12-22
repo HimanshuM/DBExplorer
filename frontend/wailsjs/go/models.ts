@@ -106,6 +106,56 @@ export namespace domain {
 		    return a;
 		}
 	}
+	export class CSVColumnMapping {
+	    csvIndex: number;
+	    column: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new CSVColumnMapping(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.csvIndex = source["csvIndex"];
+	        this.column = source["column"];
+	    }
+	}
+	export class CSVOptions {
+	    delimiter: string;
+	    hasHeader: boolean;
+	    emptyAsNull: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new CSVOptions(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.delimiter = source["delimiter"];
+	        this.hasHeader = source["hasHeader"];
+	        this.emptyAsNull = source["emptyAsNull"];
+	    }
+	}
+	export class CSVPreview {
+	    path: string;
+	    delimiter: string;
+	    headers: string[];
+	    rows: string[][];
+	    rowCount: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new CSVPreview(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.path = source["path"];
+	        this.delimiter = source["delimiter"];
+	        this.headers = source["headers"];
+	        this.rows = source["rows"];
+	        this.rowCount = source["rowCount"];
+	    }
+	}
 	export class ColumnType {
 	    dbTypeName: string;
 	    category: string;
@@ -435,6 +485,70 @@ export namespace domain {
 	        this.search = source["search"];
 	        this.profileId = source["profileId"];
 	        this.limit = source["limit"];
+	    }
+	}
+	export class ImportCSVRequest {
+	    profileId: string;
+	    database: string;
+	    schema: string;
+	    table: string;
+	    path: string;
+	    options: CSVOptions;
+	    mapping: CSVColumnMapping[];
+	    dryRun: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ImportCSVRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.profileId = source["profileId"];
+	        this.database = source["database"];
+	        this.schema = source["schema"];
+	        this.table = source["table"];
+	        this.path = source["path"];
+	        this.options = this.convertValues(source["options"], CSVOptions);
+	        this.mapping = this.convertValues(source["mapping"], CSVColumnMapping);
+	        this.dryRun = source["dryRun"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class ImportCSVResult {
+	    dryRun: boolean;
+	    rows: number;
+	    error?: string;
+	    errorLine?: number;
+	    elapsedMs: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new ImportCSVResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.dryRun = source["dryRun"];
+	        this.rows = source["rows"];
+	        this.error = source["error"];
+	        this.errorLine = source["errorLine"];
+	        this.elapsedMs = source["elapsedMs"];
 	    }
 	}
 	export class JobError {

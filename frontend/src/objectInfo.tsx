@@ -1,6 +1,6 @@
 import { ErrorMessage } from './connectionErrors';
 import { Fragment, useMemo, useState } from 'react';
-import { Check, ChevronDown, ChevronRight, Copy, FileCode2, LoaderCircle, Plus, RefreshCw, Undo2 } from 'lucide-react';
+import { Check, ChevronDown, ChevronRight, Copy, FileCode2, FileUp, LoaderCircle, Plus, RefreshCw, Undo2 } from 'lucide-react';
 import { domain } from '../wailsjs/go/models';
 import { addRow, countEdits, editTableFor, emptyEdits, type TableEdits } from './tableEdits';
 import { ClipboardSetText } from '../wailsjs/runtime/runtime';
@@ -39,6 +39,7 @@ export function ObjectInfoWorkspace({
   onOpenObject,
   onCopyText,
   dataEditing,
+  onImportCSV,
 }: {
   tab: ObjectInfoTab;
   onSectionChange: (section: ObjectInfoSection) => void;
@@ -47,6 +48,7 @@ export function ObjectInfoWorkspace({
   onOpenObject: (target: ObjectLinkTarget) => void;
   onCopyText: (text: string, summary: string) => void;
   dataEditing?: DataEditingHandlers;
+  onImportCSV?: () => void;
 }) {
   const info = tab.state.info;
   const sections: { id: ObjectInfoSection; label: string; enabled: boolean }[] = [
@@ -97,6 +99,7 @@ export function ObjectInfoWorkspace({
         onOpenObject={onOpenObject}
         onCopyText={onCopyText}
         dataEditing={dataEditing}
+        onImportCSV={onImportCSV}
       />
     </div>
   );
@@ -110,6 +113,7 @@ function ObjectInfoContent({
   onOpenObject,
   onCopyText,
   dataEditing,
+  onImportCSV,
 }: {
   tab: ObjectInfoTab;
   section: ObjectInfoSection;
@@ -118,6 +122,7 @@ function ObjectInfoContent({
   onOpenObject: (target: ObjectLinkTarget) => void;
   onCopyText: (text: string, summary: string) => void;
   dataEditing?: DataEditingHandlers;
+  onImportCSV?: () => void;
 }) {
   const [shownRows, setShownRows] = useState<number | null>(null);
   // Editable when the table has a row key and the data came with its text copy.
@@ -173,6 +178,18 @@ function ObjectInfoContent({
             >
               <Plus size={14} strokeWidth={2} />
               <span>Add row</span>
+            </button>
+          ) : null}
+          {onImportCSV ? (
+            <button
+              type="button"
+              className="icon-button object-data-import"
+              onClick={onImportCSV}
+              disabled={tab.dataRunning || tab.dataApplying}
+              aria-label="Import CSV"
+              title="Import rows from a CSV file"
+            >
+              <FileUp size={14} strokeWidth={2} />
             </button>
           ) : null}
           <button

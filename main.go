@@ -28,7 +28,7 @@ var appIcon []byte
 
 func main() {
 	app := NewApp()
-	connectionAPI, queryAPI, explorerAPI, scriptAPI, historyAPI, snippetAPI := buildAPIs(app)
+	connectionAPI, queryAPI, explorerAPI, scriptAPI, historyAPI, snippetAPI, importAPI := buildAPIs(app)
 
 	err := wails.Run(&options.App{
 		Title:  "DB Explorer",
@@ -58,6 +58,7 @@ func main() {
 			scriptAPI,
 			historyAPI,
 			snippetAPI,
+			importAPI,
 		},
 	})
 	if err != nil {
@@ -65,7 +66,7 @@ func main() {
 	}
 }
 
-func buildAPIs(app *App) (*api.ConnectionAPI, *api.QueryAPI, *api.ExplorerAPI, *api.ScriptAPI, *api.HistoryAPI, *api.SnippetAPI) {
+func buildAPIs(app *App) (*api.ConnectionAPI, *api.QueryAPI, *api.ExplorerAPI, *api.ScriptAPI, *api.HistoryAPI, *api.SnippetAPI, *api.ImportAPI) {
 	secretStore := secrets.NewKeyringStore(keyringService)
 	registry := driver.NewRegistry()
 	if err := registry.Register(postgres.NewFactory(
@@ -108,7 +109,7 @@ func buildAPIs(app *App) (*api.ConnectionAPI, *api.QueryAPI, *api.ExplorerAPI, *
 		snippetStore, _ = service.NewSnippetStore(filepath.Join(os.TempDir(), "db-explorer-snippets.json"))
 	}
 
-	return api.NewConnectionAPI(connectionService), api.NewQueryAPI(queryService), api.NewExplorerAPI(explorerService), api.NewScriptAPI(scriptStore, app.context), api.NewHistoryAPI(historyStore), api.NewSnippetAPI(snippetStore)
+	return api.NewConnectionAPI(connectionService), api.NewQueryAPI(queryService), api.NewExplorerAPI(explorerService), api.NewScriptAPI(scriptStore, app.context), api.NewHistoryAPI(historyStore), api.NewSnippetAPI(snippetStore), api.NewImportAPI(queryService, app.context)
 }
 
 // keyringService is the service name DBExplorer's passwords are stored under
