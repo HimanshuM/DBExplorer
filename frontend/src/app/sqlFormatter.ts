@@ -4,6 +4,7 @@ type SQLTokenKind =
   | 'string'
   | 'comment'
   | 'operator'
+  | 'cast'
   | 'comma'
   | 'dot'
   | 'openParen'
@@ -119,6 +120,54 @@ function tokenizeSQL(sql: string): SQLToken[] {
       const commentEnd = end >= 0 ? end + 2 : sql.length;
       push('comment', sql.slice(index, commentEnd));
       index = commentEnd;
+      continue;
+    }
+
+    // Dollar-quoted text (function bodies, DO blocks) is kept exactly as written.
+    const dollarTag = char === '$' ? /^\$([A-Za-z_][A-Za-z0-9_]*)?\$/.exec(sql.slice(index)) : null;
+    if (dollarTag) {
+      const close = sql.indexOf(dollarTag[0], index + dollarTag[0].length);
+      const end = close >= 0 ? close + dollarTag[0].length : sql.length;
+      push('string', sql.slice(index, end));
+      index = end;
+      continue;
+    }
+
+    // Prefixed strings: E'...' (backslash escapes), B'...', X'...', N'...'.
+    if (/[EeBbXxNn]/.test(char) && next === "'" && !/[A-Za-z0-9_$]/.test(sql[index - 1] ?? '')) {
+      let end = index + 2;
+      const backslashEscapes = /[Ee]/.test(char);
+      while (end < sql.length) {
+        if (backslashEscapes && sql[end] === '\\') {
+          end += 2;
+          continue;
+        }
+        if (sql[end] === "'" && sql[end + 1] === "'") {
+          end += 2;
+          continue;
+        }
+        if (sql[end] === "'") {
+          end += 1;
+          break;
+        }
+        end += 1;
+      }
+      push('string', sql.slice(index, end));
+      index = end;
+      continue;
+    }
+
+    // Query parameters stay whole: :name and $1.
+    const param = /^(?::[A-Za-z_][A-Za-z0-9_]*|\$\d+)/.exec(sql.slice(index));
+    if (param && sql[index - 1] !== ':' && next !== ':') {
+      push('word', param[0]);
+      index += param[0].length;
+      continue;
+    }
+
+    if (char === ':' && next === ':') {
+      push('cast', '::');
+      index += 2;
       continue;
     }
 
@@ -314,7 +363,21 @@ function joinInline(tokens: SQLToken[], options: FormatterOptions, baseIndentLev
       continue;
     }
 
-    if (previous && previous.kind !== 'openParen' && previous.kind !== 'dot' && previous.kind !== 'comma') {
+    // Casts and array subscripts bind tightly: value::type, tags[1].
+    if (token.kind === 'cast' || token.value === '[' || token.value === ']') {
+      output = output.trimEnd();
+      output += token.value;
+      continue;
+    }
+
+    if (
+      previous
+      && previous.kind !== 'openParen'
+      && previous.kind !== 'dot'
+      && previous.kind !== 'comma'
+      && previous.kind !== 'cast'
+      && previous.value !== '['
+    ) {
       output += ' ';
     }
 
