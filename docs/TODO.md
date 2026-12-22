@@ -7,7 +7,7 @@ Everyday usability features that are still missing. The bigger, longer-term dire
 - [ ] **Edit table data in the results grid.** Edit cells on table tabs, add and delete rows, and show a "pending changes" bar with Review SQL / Apply / Discard. Review SQL goes through the existing dry-run and Prod-confirmation path.
 - [ ] **Explicit transaction mode.** A per-tab autocommit / manual toggle, Commit and Rollback buttons, and a status-bar marker while a transaction is open. Builds on the per-job Postgres session.
 - [ ] **Explain / Explain Analyze from the editor.** A shortcut and a plain tree view of the plan: each node's cost and rows, the slowest node highlighted, and a warning on sequential scans of big tables. First step towards direction 5 in the vision doc.
-- [ ] **Generate SQL from the tree.** Table context menu: CREATE DDL, a SELECT listing every column, and INSERT and UPDATE templates.
+- [x] **Generate SQL from the tree.** Right-click a table or view → Generate SQL: SELECT with every column, INSERT, UPDATE and DELETE templates with `:name` parameters, and the CREATE statement. Each opens in a new tab.
 
 ## Cheap wins
 

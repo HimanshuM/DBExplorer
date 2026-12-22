@@ -1656,9 +1656,18 @@ button.danger:hover:not(:disabled) {
 }
 
 .context-menu button:focus,
+.context-menu button.open,
 .context-menu button:hover:not(:disabled) {
   background: #2a3a5e;
   outline: none;
+}
+
+.context-menu button.open:not(:focus) {
+  background: #232d3d;
+}
+
+.context-submenu-holder {
+  display: contents;
 }
 
 .context-menu button.danger {
@@ -1685,6 +1694,10 @@ button.danger:hover:not(:disabled) {
   padding-left: 16px;
   color: #6f7b8d;
   font-size: 11px;
+}
+
+.context-submenu-holder {
+  display: contents;
 }
 
 .context-menu-separator {

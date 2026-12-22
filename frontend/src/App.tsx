@@ -40,6 +40,7 @@ import {
 } from 'lucide-react';
 import type { editor, IRange, languages } from 'monaco-editor';
 import { KeyCode, KeyMod } from 'monaco-editor';
+import { sqlTemplate, type SQLTemplateKind } from './sqlTemplates';
 import {
   CancelJob,
   CheckRun,
@@ -2887,6 +2888,16 @@ export default function App() {
     }
   }
 
+  /** Opens a new, unrun query tab holding SQL generated from the table's columns and keys. */
+  async function openSQLTemplate(node: ExplorerTreeNode, database: string, kind: SQLTemplateKind) {
+    try {
+      const info = await GetTableInfo(node.profileID, database, node.schema ?? '', node.objectName ?? node.label);
+      openQueryTab(node.profileID, database, sqlTemplate(kind, info));
+    } catch (err) {
+      showErrorToast(`Couldn't generate SQL: ${formatError(err)}`);
+    }
+  }
+
   function explorerNodeMenuItems(node: ExplorerTreeNode): ContextMenuItem[] {
     const database = node.database ?? profiles.find((profile) => profile.id === node.profileID)?.database ?? '';
     const refresh: ContextMenuItem = { label: 'Refresh', icon: RefreshCw, onSelect: () => refreshExplorerNode(node) };
@@ -2954,6 +2965,29 @@ export default function App() {
             label: 'Select first 100 rows',
             icon: Play,
             onSelect: () => openQueryTab(node.profileID, database, `SELECT *\nFROM ${qualified}\nLIMIT 100;`, true),
+          });
+          const template = (label: string, kind: SQLTemplateKind): ContextMenuItem => ({
+            label,
+            onSelect: () => void openSQLTemplate(node, database, kind),
+          });
+          items.push({
+            kind: 'submenu',
+            label: 'Generate SQL',
+            icon: FileCode2,
+            items: node.kind === 'table'
+              ? [
+                  template('SELECT', 'select'),
+                  template('INSERT', 'insert'),
+                  template('UPDATE', 'update'),
+                  template('DELETE', 'delete'),
+                  { kind: 'separator' },
+                  template('CREATE TABLE', 'create'),
+                ]
+              : [
+                  template('SELECT', 'select'),
+                  { kind: 'separator' },
+                  template(node.kind === 'view' ? 'CREATE VIEW' : 'CREATE MATERIALIZED VIEW', 'create'),
+                ],
           });
         }
         items.push(
