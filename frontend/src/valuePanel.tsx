@@ -12,6 +12,7 @@ const HEX_DUMP_BYTES = 4096;
  * focused row.
  */
 export function ValuePanel({
+  width,
   columns,
   row,
   columnIndex,
@@ -21,6 +22,8 @@ export function ValuePanel({
   onCopyText,
   onClose,
 }: {
+  /** Width in pixels; the stylesheet still leaves the grid some room. */
+  width: number;
   columns: domain.ColumnDef[];
   /** The focused row's values, in schema order; null when no cell is focused. */
   row: unknown[] | null;
@@ -37,7 +40,7 @@ export function ValuePanel({
   const view = row && column ? describeValue(value, column) : null;
 
   return (
-    <aside className="value-panel" aria-label="Value panel">
+    <aside className="value-panel" aria-label="Value panel" style={{ flexBasis: width }}>
       <header className="pane-header value-panel-header">
         <div className="value-panel-modes" role="tablist" aria-label="Show">
           <button

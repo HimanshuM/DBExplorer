@@ -1717,12 +1717,21 @@ kbd {
 .value-panel {
   display: grid;
   grid-template-rows: 42px minmax(0, 1fr);
-  flex: 0 0 clamp(260px, 32%, 460px);
+  flex: 0 0 380px;
+  max-width: calc(100% - 246px);
   min-width: 0;
   min-height: 0;
-  border-left: 1px solid #272d37;
   background: #151a21;
   font-size: 12px;
+}
+
+.value-panel-resize {
+  /* Sits between the grid and the panel; its 1px line is the panel's border. */
+  background: #151a21;
+}
+
+.value-panel-resize:active::before {
+  background: #5e7ce2;
 }
 
 .value-panel-header {
@@ -2570,7 +2579,7 @@ th:first-child {
     display: none;
   }
 
-  .resize-handle-vertical {
+  .resize-handle-vertical:not(.value-panel-resize) {
     display: none;
   }
 

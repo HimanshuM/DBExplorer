@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import {
   ColumnType,
   Grid,
@@ -40,6 +40,18 @@ type GridRow = Record<string, unknown>;
 /** Shows or hides the value panel (Ctrl+I, or Cmd+I on macOS). */
 const VALUE_PANEL_CHORD = 'mod+i';
 
+const VALUE_PANEL_WIDTH_STORAGE_KEY = 'db-explorer:value-panel-width:v1';
+const DEFAULT_VALUE_PANEL_WIDTH = 380;
+const MIN_VALUE_PANEL_WIDTH = 240;
+/** The grid keeps at least this much room beside the panel. */
+const MIN_GRID_WIDTH = 240;
+const RESIZE_KEYBOARD_STEP = 16;
+
+function readStoredPanelWidth() {
+  const stored = Number(window.localStorage.getItem(VALUE_PANEL_WIDTH_STORAGE_KEY));
+  return Number.isFinite(stored) && stored >= MIN_VALUE_PANEL_WIDTH ? stored : DEFAULT_VALUE_PANEL_WIDTH;
+}
+
 export function ResultTable({
   schema,
   rows,
@@ -56,6 +68,8 @@ export function ResultTable({
   const apiRef = useRef<IGridAPI<GridRow> | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
   const [panelMode, setPanelMode] = useState<ValuePanelMode>('value');
+  const [panelWidth, setPanelWidth] = useState(readStoredPanelWidth);
+  const tableRef = useRef<HTMLDivElement | null>(null);
   // The cell the value panel shows: the grid's focused cell, or a column picked in the row view.
   const [focus, setFocus] = useState<{ rowId: string; columnIndex: number } | null>(null);
   const columnDefs = useMemo<ReactColDef[]>(() => (
@@ -85,6 +99,59 @@ export function ResultTable({
       return gridRow;
     })
   ), [rows.rowKeys, rows.rows, rows.start, schema.columns]);
+
+  function maxPanelWidth() {
+    const tableWidth = tableRef.current?.clientWidth ?? window.innerWidth;
+    return Math.max(MIN_VALUE_PANEL_WIDTH, tableWidth - MIN_GRID_WIDTH);
+  }
+
+  function resizePanel(width: number, save: boolean) {
+    const next = Math.round(Math.min(Math.max(width, MIN_VALUE_PANEL_WIDTH), maxPanelWidth()));
+    setPanelWidth(next);
+    if (save) {
+      window.localStorage.setItem(VALUE_PANEL_WIDTH_STORAGE_KEY, String(next));
+    }
+  }
+
+  function handleResizePointerDown(event: PointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) {
+      return;
+    }
+    event.preventDefault();
+    const handle = event.currentTarget;
+    // Captured, the pointer keeps the handle's col-resize cursor wherever it goes.
+    handle.setPointerCapture(event.pointerId);
+    const startX = event.clientX;
+    const startWidth = panelWidth;
+    let width = startWidth;
+    const handlePointerMove = (moveEvent: globalThis.PointerEvent) => {
+      // The panel is on the right: dragging left widens it.
+      width = startWidth + startX - moveEvent.clientX;
+      resizePanel(width, false);
+    };
+    const stopResize = () => {
+      resizePanel(width, true);
+      handle.removeEventListener('pointermove', handlePointerMove);
+      handle.removeEventListener('pointerup', stopResize);
+      handle.removeEventListener('pointercancel', stopResize);
+    };
+    handle.addEventListener('pointermove', handlePointerMove);
+    handle.addEventListener('pointerup', stopResize);
+    handle.addEventListener('pointercancel', stopResize);
+  }
+
+  function handleResizeKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    const widths: Record<string, number> = {
+      ArrowLeft: panelWidth + RESIZE_KEYBOARD_STEP,
+      ArrowRight: panelWidth - RESIZE_KEYBOARD_STEP,
+      Home: MIN_VALUE_PANEL_WIDTH,
+      End: maxPanelWidth(),
+    };
+    if (event.key in widths) {
+      event.preventDefault();
+      resizePanel(widths[event.key], true);
+    }
+  }
 
   const focusedRow = useMemo(() => {
     const gridRow = focus ? rowData.find((candidate) => candidate[ROW_ID_KEY] === focus.rowId) : undefined;
@@ -163,7 +230,7 @@ export function ResultTable({
   }
 
   return (
-    <div className="result-table">
+    <div className="result-table" ref={tableRef}>
       <Grid
         ariaLabel="Query results"
         apiRef={apiRef}
@@ -212,7 +279,24 @@ export function ResultTable({
         }}
       />
       {panelOpen ? (
+        <div
+          className="resize-handle resize-handle-vertical value-panel-resize"
+          role="separator"
+          aria-label="Resize value panel"
+          aria-orientation="vertical"
+          aria-valuemin={MIN_VALUE_PANEL_WIDTH}
+          aria-valuemax={maxPanelWidth()}
+          aria-valuenow={panelWidth}
+          title="Drag to resize; double-click to reset"
+          tabIndex={0}
+          onPointerDown={handleResizePointerDown}
+          onKeyDown={handleResizeKeyDown}
+          onDoubleClick={() => resizePanel(DEFAULT_VALUE_PANEL_WIDTH, true)}
+        />
+      ) : null}
+      {panelOpen ? (
         <ValuePanel
+          width={panelWidth}
           columns={schema.columns}
           row={focusedRow}
           columnIndex={focus?.columnIndex ?? null}
