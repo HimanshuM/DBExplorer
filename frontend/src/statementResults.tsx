@@ -13,6 +13,7 @@ export function StatementResults({
   onSelect,
   onContinueOnErrorChange,
   onCopyText,
+  onShownRowCountChange,
 }: {
   statements: StatementResult[];
   active: number;
@@ -21,6 +22,7 @@ export function StatementResults({
   onSelect: (index: number) => void;
   onContinueOnErrorChange: (continueOnError: boolean) => void;
   onCopyText: (text: string, summary: string) => void;
+  onShownRowCountChange: (shown: number | null) => void;
 }) {
   const current = statements[Math.min(active, statements.length - 1)];
   const canceled = job?.status === 'canceled';
@@ -61,7 +63,13 @@ export function StatementResults({
           <ErrorMessage message={current.error} />
         </div>
       ) : current.schema && current.rows && current.schema.columns.length > 0 ? (
-        <ResultTable schema={current.schema} rows={current.rows} onCopyText={onCopyText} />
+        <ResultTable
+          key={current.summary.resultSetId}
+          schema={current.schema}
+          rows={current.rows}
+          onCopyText={onCopyText}
+          onShownRowCountChange={onShownRowCountChange}
+        />
       ) : (
         <div className="result-placeholder">
           <span className="placeholder-line">{commandSummary(current.summary)}</span>

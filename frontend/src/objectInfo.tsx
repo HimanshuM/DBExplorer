@@ -104,6 +104,8 @@ function ObjectInfoContent({
   onOpenObject: (target: ObjectLinkTarget) => void;
   onCopyText: (text: string, summary: string) => void;
 }) {
+  const [shownRows, setShownRows] = useState<number | null>(null);
+
   if (tab.state.loading) {
     return <div className="result-placeholder">Loading object info</div>;
   }
@@ -120,7 +122,7 @@ function ObjectInfoContent({
     return (
       <div className="object-info object-data">
         <div className="object-data-toolbar">
-          <span>{tab.data.rows ? resultLabel(tab.data.rows, tab.dataJob) : 'Data preview'}</span>
+          <span>{tab.data.rows ? resultLabel(tab.data.rows, tab.dataJob, shownRows) : 'Data preview'}</span>
           <ClearableInput
             value={tab.dataFilter}
             onChange={onDataFilterChange}
@@ -150,6 +152,7 @@ function ObjectInfoContent({
             rows={tab.data.rows}
             sourceTable={{ schema: tab.node.schema, name: tab.node.objectName ?? tab.node.label }}
             onCopyText={onCopyText}
+            onShownRowCountChange={setShownRows}
           />
         ) : (
           <div className="result-placeholder">

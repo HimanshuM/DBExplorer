@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import {
   ColumnType,
   Grid,
@@ -57,6 +57,7 @@ export function ResultTable({
   rows,
   sourceTable,
   onCopyText,
+  onShownRowCountChange,
 }: {
   schema: domain.ResultSchema;
   rows: domain.GetRowsResponse;
@@ -64,6 +65,8 @@ export function ResultTable({
   sourceTable?: CopyTable;
   /** Puts text on the clipboard; `summary` says what was copied, e.g. "3 rows as CSV". */
   onCopyText?: (text: string, summary: string) => void;
+  /** How many rows the grid's filters let through, or null when they hide none. */
+  onShownRowCountChange?: (shown: number | null) => void;
 }) {
   const apiRef = useRef<IGridAPI<GridRow> | null>(null);
   const [panelOpen, setPanelOpen] = useState(false);
@@ -152,6 +155,31 @@ export function ResultTable({
       resizePanel(widths[event.key], true);
     }
   }
+
+  // Report how many rows the filters leave (the quick filter or column
+  // filters), so the header can say "23 of 100 rows".
+  const shownRowCountRef = useRef<number | null>(null);
+  const reportShownRows = (api: IGridAPI<GridRow>) => {
+    let shown = 0;
+    api.forEachNodeAfterFilter((node) => {
+      if (node.data) {
+        shown += 1;
+      }
+    });
+    const next = shown === rowData.length ? null : shown;
+    if (next !== shownRowCountRef.current) {
+      shownRowCountRef.current = next;
+      onShownRowCountChange?.(next);
+    }
+  };
+  const onShownRowCountChangeRef = useRef(onShownRowCountChange);
+  onShownRowCountChangeRef.current = onShownRowCountChange;
+  useEffect(() => () => {
+    // The table is gone: nothing of it is filtered any more.
+    if (shownRowCountRef.current !== null) {
+      onShownRowCountChangeRef.current?.(null);
+    }
+  }, []);
 
   const focusedRow = useMemo(() => {
     const gridRow = focus ? rowData.find((candidate) => candidate[ROW_ID_KEY] === focus.rowId) : undefined;
@@ -248,6 +276,11 @@ export function ResultTable({
             console.warn('value panel shortcut not registered:', err);
           }
         }}
+        onModelUpdated={() => {
+          if (apiRef.current) {
+            reportShownRows(apiRef.current);
+          }
+        }}
         onFocusChanged={({ next }) => {
           const columnIndex = next ? resultColumnIndex(next.colId) : null;
           if (next && columnIndex !== null) {
@@ -267,6 +300,9 @@ export function ResultTable({
         noRowsMessage="Query returned no rows"
         theme={resultGridTheme}
         toolbar={{ quickFilter: true, export: true }}
+        // Ctrl+F (the grid's own shortcut) opens the search; the toggle switches it
+        // between filtering rows and finding cells, with a match counter.
+        quickFilter={{ showBehaviorToggle: true }}
         columnPanel={{ trigger: 'toolbar' }}
         defaultColDef={{
           sortable: true,
@@ -311,9 +347,15 @@ export function ResultTable({
   );
 }
 
-export function resultLabel(rows: domain.GetRowsResponse, job?: domain.JobSummary | null) {
+export function resultLabel(rows: domain.GetRowsResponse, job?: domain.JobSummary | null, shown?: number | null) {
   const duration = formatDuration(job?.startedAt, job?.endedAt);
   const durationSuffix = duration ? ` in ${duration}` : '';
+  if (shown !== null && shown !== undefined) {
+    // The grid filters the rows it holds; past the preview limit that is only the loaded ones.
+    return rows.rowCountKnown
+      ? `Results: ${shown.toLocaleString()} of ${rows.rowCount.toLocaleString()} rows`
+      : `Results: ${shown.toLocaleString()} of ${rows.rows.length.toLocaleString()} loaded`;
+  }
   if (rows.rowCountKnown) {
     return `Results: ${rows.rowCount} rows${durationSuffix}`;
   }

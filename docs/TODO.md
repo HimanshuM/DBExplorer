@@ -17,7 +17,7 @@ Everyday usability features that are still missing. The bigger, longer-term dire
 - [x] **Snippets / saved queries** with names and tags, separate from scripts. Right pane → Snippets; "Save as Snippet…" in the editor menu, the command palette and history.
 - [x] **Rerun a history entry against another connection.** The ⇄ button on a history entry.
 - [x] **Multiple statements in one run:** one result tab per statement, with a "stop on error" or "continue" choice. Ctrl+Shift+Enter runs the whole script.
-- [ ] **Find in results** (Ctrl+F within the grid), and showing how many rows the quick filter matched, e.g. "23 of 1,000".
+- [x] **Find in results** (Ctrl+F within the grid), and showing how many rows the quick filter matched, e.g. "23 of 1,000". Search options → "Highlight matches" finds instead of filtering.
 
 ## Somewhat larger
 

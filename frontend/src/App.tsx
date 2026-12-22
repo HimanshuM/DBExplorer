@@ -393,6 +393,8 @@ export default function App() {
   const [snippetSearch, setSnippetSearch] = useState('');
   const [snippetTag, setSnippetTag] = useState('');
   const [snippetDialog, setSnippetDialog] = useState<SnippetDraft | null>(null);
+  // How many rows the visible results grid's filters let through; null when unfiltered.
+  const [visibleShownRows, setVisibleShownRows] = useState<number | null>(null);
   const [continueOnError, setContinueOnError] = useState(() => window.localStorage.getItem(CONTINUE_ON_ERROR_STORAGE_KEY) === '1');
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState('');
@@ -4072,8 +4074,8 @@ export default function App() {
                 <div className="result-summary">
                   <span className="result-label">
                     {visibleStatements
-                      ? `${visibleStatements.length} statements${visibleRows ? ` · ${resultLabel(visibleRows, visibleJob).replace(/^Results: /, '')}` : ''}`
-                      : visibleRows ? resultLabel(visibleRows, visibleJob) : 'Results'}
+                      ? `${visibleStatements.length} statements${visibleRows ? ` · ${resultLabel(visibleRows, visibleJob, visibleShownRows).replace(/^Results: /, '')}` : ''}`
+                      : visibleRows ? resultLabel(visibleRows, visibleJob, visibleShownRows) : 'Results'}
                   </span>
                   <span className={`status-pill ${status}`}>{status}</span>
                 </div>
@@ -4089,9 +4091,15 @@ export default function App() {
                   onContinueOnErrorChange={setContinueOnError}
                   onSelect={selectVisibleStatement}
                   onCopyText={copyResultText}
+                  onShownRowCountChange={setVisibleShownRows}
                 />
               ) : visibleResult.schema && visibleResult.rows ? (
-                <ResultTable schema={visibleResult.schema} rows={visibleResult.rows} onCopyText={copyResultText} />
+                <ResultTable
+                  schema={visibleResult.schema}
+                  rows={visibleResult.rows}
+                  onCopyText={copyResultText}
+                  onShownRowCountChange={setVisibleShownRows}
+                />
               ) : (
                 <div className="result-placeholder">
                   {visibleRunning ? (
