@@ -14,7 +14,7 @@ Everyday usability features that are still missing. The bigger, longer-term dire
 - [x] **Copy from the grid in different shapes:** CSV or TSV, Markdown, JSON, an `IN (...)` list, or INSERT statements for the selected rows. Right-click the grid → "Copy … as".
 - [x] **A detail view for one cell or row:** a side panel for long text, pretty-printed JSON and JSONB, and arrays. Ctrl+I or right-click → "Show value".
 - [x] **Query parameters:** when the SQL contains `:name` or `$1`, ask for the values before running and remember them per script.
-- [ ] **Snippets / saved queries** with names and tags, separate from scripts.
+- [x] **Snippets / saved queries** with names and tags, separate from scripts. Right pane → Snippets; "Save as Snippet…" in the editor menu, the command palette and history.
 - [ ] **Rerun a history entry against another connection.**
 - [ ] **Multiple statements in one run:** one result tab per statement, with a "stop on error" or "continue" choice.
 - [ ] **Find in results** (Ctrl+F within the grid), and showing how many rows the quick filter matched, e.g. "23 of 1,000".

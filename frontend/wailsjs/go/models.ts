@@ -992,6 +992,30 @@ export namespace domain {
 	        this.user = source["user"];
 	    }
 	}
+	export class Snippet {
+	    id: string;
+	    name: string;
+	    description: string;
+	    tags: string[];
+	    sql: string;
+	    createdAt: number;
+	    updatedAt: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Snippet(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.description = source["description"];
+	        this.tags = source["tags"];
+	        this.sql = source["sql"];
+	        this.createdAt = source["createdAt"];
+	        this.updatedAt = source["updatedAt"];
+	    }
+	}
 	
 	
 	

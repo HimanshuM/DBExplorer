@@ -28,7 +28,7 @@ var appIcon []byte
 
 func main() {
 	app := NewApp()
-	connectionAPI, queryAPI, explorerAPI, scriptAPI, historyAPI := buildAPIs(app)
+	connectionAPI, queryAPI, explorerAPI, scriptAPI, historyAPI, snippetAPI := buildAPIs(app)
 
 	err := wails.Run(&options.App{
 		Title:  "DB Explorer",
@@ -57,6 +57,7 @@ func main() {
 			explorerAPI,
 			scriptAPI,
 			historyAPI,
+			snippetAPI,
 		},
 	})
 	if err != nil {
@@ -64,7 +65,7 @@ func main() {
 	}
 }
 
-func buildAPIs(app *App) (*api.ConnectionAPI, *api.QueryAPI, *api.ExplorerAPI, *api.ScriptAPI, *api.HistoryAPI) {
+func buildAPIs(app *App) (*api.ConnectionAPI, *api.QueryAPI, *api.ExplorerAPI, *api.ScriptAPI, *api.HistoryAPI, *api.SnippetAPI) {
 	secretStore := secrets.NewKeyringStore(keyringService)
 	registry := driver.NewRegistry()
 	if err := registry.Register(postgres.NewFactory(
@@ -100,7 +101,14 @@ func buildAPIs(app *App) (*api.ConnectionAPI, *api.QueryAPI, *api.ExplorerAPI, *
 		historyStore, _ = service.NewHistoryStore(filepath.Join(os.TempDir(), "db-explorer-history.jsonl"), service.DefaultHistoryLimit)
 	}
 
-	return api.NewConnectionAPI(connectionService), api.NewQueryAPI(queryService), api.NewExplorerAPI(explorerService), api.NewScriptAPI(scriptStore, app.context), api.NewHistoryAPI(historyStore)
+	snippetStore, err := service.NewSnippetStore(configFilePath("snippets.json"))
+	if err != nil {
+		// Never overwrite a file that could not be read: save to a temporary one instead.
+		log.Printf("saved snippets unavailable, starting empty: %v", err)
+		snippetStore, _ = service.NewSnippetStore(filepath.Join(os.TempDir(), "db-explorer-snippets.json"))
+	}
+
+	return api.NewConnectionAPI(connectionService), api.NewQueryAPI(queryService), api.NewExplorerAPI(explorerService), api.NewScriptAPI(scriptStore, app.context), api.NewHistoryAPI(historyStore), api.NewSnippetAPI(snippetStore)
 }
 
 // keyringService is the service name DBExplorer's passwords are stored under

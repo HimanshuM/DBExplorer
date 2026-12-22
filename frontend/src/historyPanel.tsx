@@ -1,6 +1,7 @@
-import { Copy, CornerDownLeft, History, LoaderCircle, Search, SquarePen, Trash2, X } from 'lucide-react';
+import { BookmarkPlus, Copy, CornerDownLeft, History, LoaderCircle, Search, SquarePen, Trash2, X } from 'lucide-react';
 import { domain } from '../wailsjs/go/models';
 import { EnvironmentBadge, type Environment } from './environment';
+import { SidePaneTabs, type SidePaneView } from './sidePaneTabs';
 
 export type HistoryScope = 'all' | 'connection';
 
@@ -17,9 +18,11 @@ export function HistoryPanel({
   onOpen,
   onInsert,
   onCopy,
+  onSaveAsSnippet,
   onDelete,
   onClear,
   onClose,
+  onViewChange,
 }: {
   entries: domain.HistoryEntry[];
   loading: boolean;
@@ -33,18 +36,18 @@ export function HistoryPanel({
   onOpen: (entry: domain.HistoryEntry) => void;
   onInsert: (entry: domain.HistoryEntry) => void;
   onCopy: (entry: domain.HistoryEntry) => void;
+  onSaveAsSnippet: (entry: domain.HistoryEntry) => void;
   onDelete: (entry: domain.HistoryEntry) => void;
   onClear: () => void;
   onClose: () => void;
+  onViewChange: (view: SidePaneView) => void;
 }) {
   const now = Date.now();
 
   return (
     <aside className="history-pane" aria-label="Query history">
       <header className="pane-header">
-        <span className="history-title">
-          <History size={14} strokeWidth={2} /> History
-        </span>
+        <SidePaneTabs view="history" onChange={onViewChange} />
         <div className="pane-header-actions">
           <button
             type="button"
@@ -154,6 +157,9 @@ export function HistoryPanel({
                   </button>
                   <button type="button" aria-label="Copy SQL" title="Copy SQL" onClick={() => onCopy(entry)}>
                     <Copy size={13} strokeWidth={2} />
+                  </button>
+                  <button type="button" aria-label="Save as snippet" title="Save as snippet" onClick={() => onSaveAsSnippet(entry)}>
+                    <BookmarkPlus size={13} strokeWidth={2} />
                   </button>
                   <button type="button" aria-label="Delete from history" title="Delete from history" onClick={() => onDelete(entry)}>
                     <Trash2 size={13} strokeWidth={2} />

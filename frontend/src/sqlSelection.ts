@@ -2,7 +2,7 @@ import type { editor } from 'monaco-editor';
 import { type SQLExecutionTarget } from './types';
 
 export function getSQLExecutionTarget(
-  mountedEditor: editor.IStandaloneCodeEditor | null,
+  mountedEditor: editor.ICodeEditor | null,
   fallbackSQL: string,
 ): SQLExecutionTarget {
   const model = mountedEditor?.getModel();
@@ -50,6 +50,41 @@ export function getSQLStatementAtCursor(
 
   const position = mountedEditor.getPosition() ?? model.getPositionAt(0);
   return findStatementAtOffset(model.getValue(), model.getOffsetAt(position));
+}
+
+/**
+ * Where a statement can be inserted after the cursor's statement without
+ * merging with it: just past that statement's semicolon, or past its end when
+ * it has none (`needsSemicolon`). On a blank line, the insert goes there, and
+ * only the statement before it is checked for a semicolon.
+ */
+export function statementInsertPoint(source: string, cursorOffset: number, cursorLineIsBlank: boolean) {
+  const statements = splitSQLStatements(source);
+  const terminated = (statement: SQLExecutionTarget) =>
+    source.slice(statement.endOffset, statement.cursorEndOffset ?? statement.endOffset).includes(';');
+  const lastLineHasComment = (statement: SQLExecutionTarget) =>
+    (statement.sql.split('\n').pop() ?? '').includes('--');
+
+  if (cursorLineIsBlank) {
+    const before = [...statements].reverse().find((statement) => statement.endOffset <= cursorOffset);
+    return {
+      offset: cursorOffset,
+      needsSemicolon: Boolean(before && !terminated(before)),
+      semicolonOffset: before?.endOffset ?? 0,
+      semicolonOnOwnLine: Boolean(before && lastLineHasComment(before)),
+    };
+  }
+  const statement = findStatementAtOffset(source, cursorOffset);
+  if (!statement.sql) {
+    return { offset: cursorOffset, needsSemicolon: false, semicolonOffset: 0, semicolonOnOwnLine: false };
+  }
+  const isTerminated = terminated(statement);
+  return {
+    offset: isTerminated ? source.indexOf(';', statement.endOffset) + 1 : statement.endOffset,
+    needsSemicolon: !isTerminated,
+    semicolonOffset: statement.endOffset,
+    semicolonOnOwnLine: lastLineHasComment(statement),
+  };
 }
 
 function findStatementAtOffset(source: string, cursorOffset: number): SQLExecutionTarget {

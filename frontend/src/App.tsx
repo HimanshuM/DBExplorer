@@ -14,6 +14,8 @@ import {
   ChevronsRight,
   Database,
   History as HistoryIcon,
+  BookMarked,
+  BookmarkPlus,
   LoaderCircle,
   PanelBottom,
   PanelLeft,
@@ -67,6 +69,10 @@ import {
   SaveWorkspace,
 } from '../wailsjs/go/api/ScriptAPI';
 import { AddHistory, ClearHistory, DeleteHistory, ListHistory } from '../wailsjs/go/api/HistoryAPI';
+import { DeleteSnippet, ListSnippets, SaveSnippet } from '../wailsjs/go/api/SnippetAPI';
+import { SnippetsPanel, allTags } from './snippetsPanel';
+import { SnippetDialog, snippetDraft, type SnippetDraft } from './snippetDialog';
+import { type SidePaneView } from './sidePaneTabs';
 import { HistoryPanel, type HistoryScope } from './historyPanel';
 import { CommandPalette, type Command } from './commandPalette';
 import { domain } from '../wailsjs/go/models';
@@ -105,7 +111,7 @@ import { formatError, jobStatusError, quoteIdentifier, sqlName } from './format'
 import { ObjectInfoWorkspace, objectKindLabel, type ObjectLinkTarget } from './objectInfo';
 import { createEditorTab, tabDisplayTitle, tabTooltip, terminalStatuses } from './queryTabs';
 import { ResultTable, resultLabel } from './resultTable';
-import { getSQLExecutionTarget, getSQLStatementAtCursor } from './sqlSelection';
+import { getSQLExecutionTarget, getSQLStatementAtCursor, statementInsertPoint } from './sqlSelection';
 import { StatusBar, collectJobStatusItems, type StatusBarConnection } from './statusBar';
 import { ConnectionDropdown, DatabaseDropdown } from './connectionDropdown';
 import { EnvironmentBadge, isReadOnlyRun, profileEnvironment } from './environment';
@@ -167,6 +173,7 @@ const RESIZE_KEYBOARD_STEP = 16;
 const PANE_SIZE_STORAGE_KEY = 'db-explorer:pane-sizes:v1';
 const HISTORY_OPEN_STORAGE_KEY = 'db-explorer:history-open:v1';
 const QUERY_PARAMS_STORAGE_KEY = 'db-explorer:query-params:v1';
+const SIDE_PANE_VIEW_STORAGE_KEY = 'db-explorer:side-pane-view:v1';
 const HISTORY_PAGE_SIZE = 300;
 
 /** The message of a failed script save shown on a query tab, or ''. */
@@ -349,6 +356,16 @@ export default function App() {
   const [serverInfoByProfileID, setServerInfoByProfileID] = useState<Record<string, domain.ServerInfo>>({});
   const [historyOpen, setHistoryOpen] = useState(() => window.localStorage.getItem(HISTORY_OPEN_STORAGE_KEY) === '1');
   const [historyEntries, setHistoryEntries] = useState<domain.HistoryEntry[]>([]);
+  // The right-hand pane (opened with historyOpen) shows the history or the snippets.
+  const [sidePaneView, setSidePaneView] = useState<SidePaneView>(() =>
+    window.localStorage.getItem(SIDE_PANE_VIEW_STORAGE_KEY) === 'snippets' ? 'snippets' : 'history',
+  );
+  const [snippets, setSnippets] = useState<domain.Snippet[]>([]);
+  const [snippetsLoading, setSnippetsLoading] = useState(true);
+  const [snippetsError, setSnippetsError] = useState('');
+  const [snippetSearch, setSnippetSearch] = useState('');
+  const [snippetTag, setSnippetTag] = useState('');
+  const [snippetDialog, setSnippetDialog] = useState<SnippetDraft | null>(null);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState('');
   const [historySearch, setHistorySearch] = useState('');
@@ -1094,6 +1111,22 @@ export default function App() {
     window.localStorage.setItem(HISTORY_OPEN_STORAGE_KEY, historyOpen ? '1' : '0');
   }, [historyOpen]);
 
+  useEffect(() => {
+    window.localStorage.setItem(SIDE_PANE_VIEW_STORAGE_KEY, sidePaneView);
+  }, [sidePaneView]);
+
+  // Snippets are few: load them once (the command palette lists them too) and
+  // keep the list in step with each save or delete.
+  useEffect(() => {
+    ListSnippets()
+      .then((loaded) => {
+        setSnippets(loaded ?? []);
+        setSnippetsError('');
+      })
+      .catch((err) => setSnippetsError(`Could not load snippets: ${formatError(err)}`))
+      .finally(() => setSnippetsLoading(false));
+  }, []);
+
   // The history list: reloaded when shown, searched, rescoped, or after a run.
   const historyProfileID = historyScope === 'connection' ? activeProfileID : '';
   useEffect(() => {
@@ -1636,6 +1669,17 @@ export default function App() {
         }
 
         formatEditorRange(codeEditor, selection, model.getValueInRange(selection), 'format-sql-selection');
+      },
+    });
+    mountedEditor.addAction({
+      id: 'db-explorer.save-as-snippet',
+      label: 'Save as Snippet…',
+      contextMenuGroupId: '1_modification',
+      contextMenuOrder: 3,
+      run: (codeEditor) => {
+        // The selection, or else the statement at the cursor, like a run.
+        const target = getSQLExecutionTarget(codeEditor, codeEditor.getValue());
+        openSnippetDialog(snippetDraft({ sql: target.sql }));
       },
     });
     mountedEditor.addAction({
@@ -2963,7 +3007,31 @@ export default function App() {
         disabledReason: activeObjectTab ? 'The results pane is only in query tabs.' : undefined,
         run: () => setResultsPaneOpen((open) => !open),
       },
-      { id: 'toggle-history', group: 'View', label: historyOpen ? 'Hide query history' : 'Show query history', icon: HistoryIcon, run: () => setHistoryOpen((open) => !open) },
+      {
+        id: 'toggle-history', group: 'View',
+        label: historyOpen && sidePaneView === 'history' ? 'Hide query history' : 'Show query history',
+        icon: HistoryIcon,
+        run: () => (historyOpen && sidePaneView === 'history' ? setHistoryOpen(false) : showSidePane('history')),
+      },
+      {
+        id: 'toggle-snippets', group: 'View',
+        label: historyOpen && sidePaneView === 'snippets' ? 'Hide snippets' : 'Show snippets',
+        icon: BookMarked,
+        run: () => (historyOpen && sidePaneView === 'snippets' ? setHistoryOpen(false) : showSidePane('snippets')),
+      },
+      {
+        id: 'save-snippet', group: 'Query', label: 'Save as snippet…', icon: BookmarkPlus,
+        disabledReason: noQueryTab,
+        run: () => {
+          const codeEditor = editorRef.current;
+          openSnippetDialog(snippetDraft({ sql: codeEditor ? getSQLExecutionTarget(codeEditor, codeEditor.getValue()).sql : '' }));
+        },
+      },
+      ...snippets.map((snippet) => ({
+        id: `insert-snippet:${snippet.id}`, group: 'Snippets', label: `Insert snippet: ${snippet.name}`, icon: BookMarked,
+        disabledReason: noQueryTab,
+        run: () => insertStatementIntoEditor(snippet.sql),
+      })),
       { id: 'collapse-tree', group: 'View', label: 'Collapse the connection tree', icon: ChevronsDownUp, run: () => setExplorerNodes((current) => collapseExplorerNodes(current)) },
       { id: 'add-connection', group: 'Connection', label: 'Add connection…', icon: Plus, run: () => handleAddConnection() },
       {
@@ -3003,6 +3071,97 @@ export default function App() {
   }
 
   /** Inserts text at the cursor (replacing any selection) of the active query tab. */
+  function openSnippetDialog(draft: SnippetDraft) {
+    setSnippetDialog(draft);
+  }
+
+  async function saveSnippet(snippet: domain.Snippet) {
+    const saved = await SaveSnippet(snippet);
+    setSnippets((current) =>
+      [...current.filter((candidate) => candidate.id !== saved.id), saved]
+        .sort((left, right) => left.name.localeCompare(right.name, undefined, { sensitivity: 'base' })),
+    );
+    setSnippetDialog(null);
+    // Show where it went.
+    setSidePaneView('snippets');
+    setHistoryOpen(true);
+    showToast(snippet.id ? `Saved "${saved.name}"` : `Saved snippet "${saved.name}"`, 'info');
+  }
+
+  function deleteSnippet(snippet: domain.Snippet) {
+    setConfirmRequest({
+      title: `Delete the snippet "${snippet.name}"?`,
+      message: 'This cannot be undone.',
+      confirmLabel: 'Delete snippet',
+      danger: true,
+      onConfirm: () => {
+        DeleteSnippet(snippet.id)
+          .then(() => setSnippets((current) => current.filter((candidate) => candidate.id !== snippet.id)))
+          .catch((err) => showErrorToast(`Could not delete the snippet: ${formatError(err)}`));
+      },
+    });
+  }
+
+  function showSidePane(view: SidePaneView) {
+    setSidePaneView(view);
+    setHistoryOpen(true);
+  }
+
+  /**
+   * Inserts a whole statement (a snippet, a history entry): over the selection
+   * if there is one, else after the statement at the cursor, ended with a
+   * semicolon and kept apart from its neighbours by a blank line, so the
+   * cursor lands in a statement of its own and Ctrl+Enter runs just that.
+   */
+  function insertStatementIntoEditor(sql: string) {
+    const codeEditor = editorRef.current;
+    const model = codeEditor?.getModel();
+    if (!activeWorkspaceIsQuery || !codeEditor || !model) {
+      showToast('Open a query tab to insert into it.', 'info');
+      return;
+    }
+    const statement = sql.trim().endsWith(';') ? sql.trim() : `${sql.trim()};`;
+    const selection = codeEditor.getSelection();
+    if (selection && !selection.isEmpty()) {
+      insertIntoEditor(statement);
+      return;
+    }
+
+    const source = model.getValue();
+    const position = codeEditor.getPosition() ?? model.getPositionAt(source.length);
+    const lineIsBlank = model.getLineContent(position.lineNumber).trim() === '';
+    const lineStart = model.getOffsetAt({ lineNumber: position.lineNumber, column: 1 });
+    const point = statementInsertPoint(source, lineIsBlank ? lineStart : model.getOffsetAt(position), lineIsBlank);
+
+    const edits: editor.IIdentifiedSingleEditOperation[] = [];
+    if (point.needsSemicolon) {
+      // End the statement before, or the two would run as one.
+      const at = model.getPositionAt(point.semicolonOffset);
+      edits.push({ range: { startLineNumber: at.lineNumber, startColumn: at.column, endLineNumber: at.lineNumber, endColumn: at.column }, text: point.semicolonOnOwnLine ? '\n;' : ';' });
+    }
+    let insertedText: string;
+    let insertRange: IRange;
+    if (lineIsBlank) {
+      insertRange = { startLineNumber: position.lineNumber, startColumn: 1, endLineNumber: position.lineNumber, endColumn: model.getLineMaxColumn(position.lineNumber) };
+      insertedText = statement;
+    } else {
+      const at = model.getPositionAt(point.offset);
+      insertRange = { startLineNumber: at.lineNumber, startColumn: at.column, endLineNumber: at.lineNumber, endColumn: at.column };
+      insertedText = `\n\n${statement}`;
+    }
+    edits.push({ range: insertRange, text: insertedText, forceMoveMarkers: true });
+    codeEditor.executeEdits('statement-insert', edits);
+    codeEditor.pushUndoStop();
+
+    // The text after the insert is unchanged, so the inserted statement ends
+    // that far from the end; the cursor goes just before its semicolon.
+    const tail = lineIsBlank ? source.slice(lineStart + model.getLineContent(position.lineNumber).length) : source.slice(point.offset);
+    const end = model.getPositionAt(model.getValue().length - tail.length - 1);
+    codeEditor.setPosition(end);
+    codeEditor.revealPositionInCenterIfOutsideViewport(end);
+    codeEditor.focus();
+  }
+
   function insertIntoEditor(text: string) {
     const codeEditor = editorRef.current;
     if (!activeWorkspaceIsQuery || !codeEditor) {
@@ -3444,7 +3603,7 @@ export default function App() {
               type="button"
               aria-label="Toggle history pane"
               aria-pressed={historyOpen}
-              title="Toggle query history"
+              title="Toggle query history and snippets"
               className={historyOpen ? 'active' : undefined}
               onClick={() => setHistoryOpen((current) => !current)}
             >
@@ -3800,7 +3959,31 @@ export default function App() {
             </section>
           )}
         </section>
-        {historyOpen && (
+        {historyOpen && sidePaneView === 'snippets' && (
+          <SnippetsPanel
+            snippets={snippets}
+            loading={snippetsLoading}
+            error={snippetsError}
+            search={snippetSearch}
+            tag={snippetTag}
+            onViewChange={setSidePaneView}
+            onSearchChange={setSnippetSearch}
+            onTagChange={setSnippetTag}
+            onNew={() => {
+              const codeEditor = activeWorkspaceIsQuery ? editorRef.current : null;
+              const selection = codeEditor?.getSelection();
+              const selected = selection && !selection.isEmpty() ? codeEditor?.getModel()?.getValueInRange(selection) ?? '' : '';
+              openSnippetDialog(snippetDraft({ sql: selected }));
+            }}
+            onInsert={(snippet) => insertStatementIntoEditor(snippet.sql)}
+            onOpen={(snippet) => openQueryTab(activeProfileID, selectedDatabase, snippet.sql)}
+            onCopy={(snippet) => void copyToClipboard(snippet.sql)}
+            onEdit={(snippet) => openSnippetDialog(snippetDraft(snippet))}
+            onDelete={deleteSnippet}
+            onClose={() => setHistoryOpen(false)}
+          />
+        )}
+        {historyOpen && sidePaneView === 'history' && (
           <HistoryPanel
             entries={historyEntries}
             loading={historyLoading}
@@ -3811,11 +3994,13 @@ export default function App() {
             onSearchChange={setHistorySearch}
             onScopeChange={setHistoryScope}
             onOpen={openHistoryEntry}
-            onInsert={(entry) => insertIntoEditor(entry.sql)}
+            onInsert={(entry) => insertStatementIntoEditor(entry.sql)}
             onCopy={(entry) => void copyToClipboard(entry.sql)}
+            onSaveAsSnippet={(entry) => openSnippetDialog(snippetDraft({ sql: entry.sql.trim() }))}
             onDelete={deleteHistoryEntry}
             onClear={clearHistory}
             onClose={() => setHistoryOpen(false)}
+            onViewChange={setSidePaneView}
           />
         )}
       </div>
@@ -3951,6 +4136,14 @@ export default function App() {
           onSave={() => void handleSaveProfile()}
           onTest={() => void handleTestProfile()}
           onClose={closeProfileDialog}
+        />
+      )}
+      {snippetDialog && (
+        <SnippetDialog
+          initial={snippetDialog}
+          existingTags={allTags(snippets)}
+          onSave={saveSnippet}
+          onClose={() => setSnippetDialog(null)}
         />
       )}
       {confirmRequest && <ConfirmDialog request={confirmRequest} onClose={() => setConfirmRequest(null)} />}
