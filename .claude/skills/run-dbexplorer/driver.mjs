@@ -65,7 +65,8 @@ const browser = await engine.launch({ headless: !process.env.HEADED });
 const [vw, vh] = (process.env.VIEWPORT || '1500x900').split('x').map(Number);
 const page = await browser.newPage({ viewport: { width: vw, height: vh } });
 const problems = [];
-page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}`));
+// STACKS=1 prints where each page error came from.
+page.on('pageerror', (e) => problems.push(`pageerror: ${e.message}${process.env.STACKS ? `\n${e.stack}` : ''}`));
 page.on('console', (m) => {
   if (m.type() === 'error' || m.type() === 'warning') problems.push(`${m.type()}: ${m.text()}`);
 });
