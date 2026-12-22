@@ -110,6 +110,8 @@ import { StatusBar, collectJobStatusItems, type StatusBarConnection } from './st
 import { ConnectionDropdown, DatabaseDropdown } from './connectionDropdown';
 import { EnvironmentBadge, isReadOnlyRun, profileEnvironment } from './environment';
 import { RunConfirmationDialog, type RunConfirmationRequest } from './runConfirmation';
+import { ParamsDialog, type ParamsRequest } from './paramsDialog';
+import { findSQLParams, substituteSQLParams, type SQLParamValue } from './sqlParams';
 import { LayoutPaneIcon, iconForObjectTabKind } from './objectIcons';
 import {
   type EditorTab,
@@ -164,11 +166,30 @@ const MIN_EDITOR_HEIGHT = 180;
 const RESIZE_KEYBOARD_STEP = 16;
 const PANE_SIZE_STORAGE_KEY = 'db-explorer:pane-sizes:v1';
 const HISTORY_OPEN_STORAGE_KEY = 'db-explorer:history-open:v1';
+const QUERY_PARAMS_STORAGE_KEY = 'db-explorer:query-params:v1';
 const HISTORY_PAGE_SIZE = 300;
 
 /** The message of a failed script save shown on a query tab, or ''. */
 function tabSaveError(tab: EditorTab) {
   return tab.error.startsWith(SCRIPT_SAVE_ERROR_PREFIX) ? tab.error : '';
+}
+
+type StoredQueryParams = Record<string, Record<string, SQLParamValue>>;
+
+/** The parameter values last used in each script, keyed by script path (or tab id before a save). */
+function readStoredQueryParams(): StoredQueryParams {
+  try {
+    const parsed = JSON.parse(window.localStorage.getItem(QUERY_PARAMS_STORAGE_KEY) ?? '{}');
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveQueryParams(scriptKey: string, values: Record<string, SQLParamValue>) {
+  const stored = readStoredQueryParams();
+  stored[scriptKey] = { ...stored[scriptKey], ...values };
+  window.localStorage.setItem(QUERY_PARAMS_STORAGE_KEY, JSON.stringify(stored));
 }
 
 function clamp(value: number, minimum: number, maximum: number) {
@@ -337,6 +358,8 @@ export default function App() {
   const [toast, setToast] = useState<ToastState>(null);
   const [runConfirmation, setRunConfirmation] = useState<RunConfirmationRequest | null>(null);
   const runConfirmationResolveRef = useRef<((confirmed: boolean) => void) | null>(null);
+  const [paramsRequest, setParamsRequest] = useState<ParamsRequest | null>(null);
+  const paramsResolveRef = useRef<((values: Record<string, SQLParamValue> | null) => void) | null>(null);
   const [checkingRunTabID, setCheckingRunTabID] = useState('');
   const [windowMaximized, setWindowMaximized] = useState(false);
   const [explorerPaneOpen, setExplorerPaneOpen] = useState(true);
@@ -2185,19 +2208,33 @@ export default function App() {
       return;
     }
 
-    if (checkingRunTabID === tab.id) {
+    if (checkingRunTabID === tab.id || paramsRequest) {
       return;
+    }
+
+    // :name and $1 placeholders: ask for their values and put them into the
+    // SQL, so the safety check, history and the run all see what really runs.
+    let sql = target.sql;
+    const params = findSQLParams(sql);
+    if (params.length > 0) {
+      const scriptKey = tab.path || tab.id;
+      const values = await askForParams({ sql, params, initialValues: readStoredQueryParams()[scriptKey] ?? {} });
+      if (!values) {
+        return;
+      }
+      saveQueryParams(scriptKey, values);
+      sql = substituteSQLParams(sql, params, values);
     }
 
     const request = domain.RunQueryRequest.createFrom({
       profileId: profile.id,
       database,
-      sql: target.sql,
+      sql,
       statements: [
         {
           startOffset: target.startOffset,
           endOffset: target.endOffset,
-          text: target.sql,
+          text: sql,
         },
       ],
       mode: target.mode,
@@ -2251,7 +2288,7 @@ export default function App() {
         title: `Result ${resultNumber}`,
         profileID: profile.id,
         database,
-        sql: target.sql,
+        sql,
         job: null,
         activeJobID: '',
         result: { schema: null, rows: null },
@@ -2283,7 +2320,7 @@ export default function App() {
         profileName: profile.name || profile.id,
         environment: profileEnvironment(profile),
         database,
-        sql: target.sql,
+        sql,
       });
 
       const early = earlyCompletedJobsRef.current.get(response.jobId);
@@ -2343,6 +2380,21 @@ export default function App() {
       runConfirmationResolveRef.current = resolve;
       setRunConfirmation(confirmation);
     });
+  }
+
+  function askForParams(request: ParamsRequest): Promise<Record<string, SQLParamValue> | null> {
+    return new Promise((resolve) => {
+      paramsResolveRef.current = resolve;
+      setParamsRequest(request);
+    });
+  }
+
+  function settleParams(values: Record<string, SQLParamValue> | null) {
+    paramsResolveRef.current?.(values);
+    paramsResolveRef.current = null;
+    setParamsRequest(null);
+    // Back to the editor, as after any run.
+    window.setTimeout(() => editorRef.current?.focus(), 0);
   }
 
   function settleRunConfirmation(confirmed: boolean) {
@@ -3916,6 +3968,13 @@ export default function App() {
           request={runConfirmation}
           onConfirm={() => settleRunConfirmation(true)}
           onCancel={() => settleRunConfirmation(false)}
+        />
+      )}
+      {paramsRequest && (
+        <ParamsDialog
+          request={paramsRequest}
+          onRun={(values) => settleParams(values)}
+          onCancel={() => settleParams(null)}
         />
       )}
     </main>

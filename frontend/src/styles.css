@@ -2864,6 +2864,133 @@ th:first-child {
   background: #a3363f;
 }
 
+/* Query parameters dialog (shares the run confirmation's frame) */
+.params-dialog {
+  display: flex;
+  width: min(560px, 100%);
+  max-height: calc(100vh - 48px);
+  flex-direction: column;
+  border: 1px solid #3a4555;
+  border-radius: 8px;
+  background: #171d26;
+  box-shadow: 0 22px 55px rgb(0 0 0 / 0.52), 0 4px 14px rgb(0 0 0 / 0.35);
+}
+
+.params-dialog header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px 0;
+  color: #7fa7ff;
+}
+
+.params-dialog h2 {
+  flex: 1;
+  margin: 0;
+  color: #e6ebf3;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.params-dialog-intro {
+  margin: 8px 18px 12px;
+  color: #9ba6b8;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.params-dialog-intro strong,
+.params-dialog-intro code {
+  color: #d7dde8;
+}
+
+.params-dialog code {
+  font-family: "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+.params-dialog-fields {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr) max-content max-content;
+  align-items: center;
+  gap: 8px 10px;
+  overflow: auto;
+  padding: 2px 18px 4px;
+}
+
+.params-dialog-field {
+  display: contents;
+}
+
+.params-dialog-field > label:first-child {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  color: #c9d3e3;
+}
+
+.params-dialog-field small {
+  color: #6f7a8c;
+  font-size: 11px;
+}
+
+.params-dialog-field input[type="text"] {
+  width: 100%;
+  min-width: 0;
+}
+
+.params-dialog-field input[type="text"].raw {
+  font-family: "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+}
+
+.params-dialog-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #9ba6b8;
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.params-dialog-preview-toggle {
+  align-self: flex-start;
+  height: auto;
+  margin: 10px 18px 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #7fa7ff;
+  font-size: 12px;
+}
+
+.params-dialog-preview-toggle:hover {
+  background: transparent;
+  text-decoration: underline;
+}
+
+.params-dialog-preview {
+  max-height: 160px;
+  margin: 8px 18px 0;
+  font-family: "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+.params-dialog footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 14px 18px;
+  border-top: 1px solid #262d38;
+}
+
+.params-dialog footer button {
+  min-width: 90px;
+  padding: 0 14px;
+  border-radius: 6px;
+}
+
 /* Command palette (reuses the quick-open look) */
 .command-item {
   cursor: default;
