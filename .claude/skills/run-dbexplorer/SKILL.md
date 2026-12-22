@@ -114,6 +114,8 @@ npx -y -p playwright@1.62.1 node .claude/skills/run-dbexplorer/driver.mjs \
 | `click <text>` | click the first element with exactly that text, such as a column header, or else the first with that `title`/`aria-label` (icon buttons). With a dialog open, it looks inside the dialog first, so `click Cancel` hits the dialog's button rather than the toolbar's |
 | `rclick <text>` | right-click the first element with exactly that text, e.g. a tree node to open its context menu |
 | `fill <label> <value>` | type into the form field with that label, e.g. `fill Password secret` |
+| `dblclick <text>` | double-click the first visible element with exactly that text, e.g. a grid cell to edit it |
+| `keys <text>` | type text into whatever has focus, e.g. an open grid cell editor |
 | `press <key>` | key press, e.g. `Escape` |
 | `scroll <dy>` | mouse-wheel over the results region |
 | `wait <ms>` | sleep |

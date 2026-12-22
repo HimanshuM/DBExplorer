@@ -140,6 +140,14 @@ try {
         await page.getByLabel(label, { exact: true }).first().fill(arg(), { timeout: 5000 });
         break;
       }
+      case 'dblclick':
+        await page.getByText(arg(), { exact: true }).filter({ visible: true }).first().dblclick({ timeout: 5000 });
+        await page.waitForTimeout(300);
+        break;
+      case 'keys':
+        // Types into whatever has focus, e.g. a grid cell editor.
+        await page.keyboard.insertText(arg());
+        break;
       case 'press':
         await page.keyboard.press(arg());
         break;
