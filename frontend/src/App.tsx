@@ -45,6 +45,8 @@ import {
 import type { editor, IRange, languages } from 'monaco-editor';
 import { KeyCode, KeyMod } from 'monaco-editor';
 import { sqlTemplate, type SQLTemplateKind } from './sqlTemplates';
+import { countEdits, editStatements, editTableFor, emptyEdits, hasEdits, keyTextSelectList, type TableEdits } from './tableEdits';
+import { resultRowID } from './resultTable';
 import { explainPlanFromResult, explainSQL } from './explainPlan';
 import { PlanView } from './planView';
 import {
@@ -2196,7 +2198,22 @@ export default function App() {
     }
   }
 
-  function closeObjectTab(tabID: string) {
+  function closeObjectTab(tabID: string, discardEdits = false) {
+    const tab = objectTabsRef.current.find((candidate) => candidate.id === tabID);
+    if (tab?.dataApplying) {
+      return;
+    }
+    if (tab && hasEdits(tab.dataEdits) && !discardEdits) {
+      const total = countEdits(tab.dataEdits!).total;
+      setConfirmRequest({
+        title: 'Discard unapplied changes?',
+        message: `${tab.title} has ${total} unapplied ${total === 1 ? 'change' : 'changes'} to its data. Closing the tab throws ${total === 1 ? 'it' : 'them'} away.`,
+        confirmLabel: 'Discard and close',
+        danger: true,
+        onConfirm: () => closeObjectTab(tabID, true),
+      });
+      return;
+    }
     const remainingTabs = objectTabsRef.current.filter((candidate) => candidate.id !== tabID);
     setObjectTabs(remainingTabs);
     if (activeWorkspaceTabIDRef.current === tabID) {
@@ -2829,12 +2846,17 @@ export default function App() {
       dataActiveJobID: '',
       dataRunning: true,
       dataError: '',
+      dataEdits: emptyEdits(),
+      dataEditError: '',
     });
 
     try {
       const filter = tab.dataFilter.trim();
+      // An editable table also loads its row key as text, to name rows exactly in edits.
+      const info = tab.state.info;
+      const keyColumns = info?.kind === 'table' && info.editability?.editable ? info.editability.keyColumns ?? [] : [];
       const sql = [
-        `select *`,
+        `select ${['*', ...keyTextSelectList(keyColumns)].join(', ')}`,
         `from ${quoteIdentifier(tab.node.schema ?? 'public')}.${quoteIdentifier(tab.node.objectName ?? tab.node.label)}`,
         ...(filter ? [`where ${filter}`] : []),
         `limit 100;`,
@@ -2867,6 +2889,109 @@ export default function App() {
         dataRunning: false,
         dataError: formatError(err),
       });
+    }
+  }
+
+  function updateDataEdits(tabID: string, change: (edits: TableEdits) => TableEdits) {
+    updateObjectTab(tabID, (current) => ({
+      ...current,
+      dataEdits: change(current.dataEdits ?? emptyEdits()),
+      dataEditError: '',
+    }));
+  }
+
+  /** The pending edits of a table's Data grid as statements, or null when there are none. */
+  function dataEditStatements(tab: ObjectInfoTab) {
+    const target = editTableFor(tab.state.info, tab.data.schema);
+    const rows = tab.data.rows;
+    if (!target || !rows || !hasEdits(tab.dataEdits)) {
+      return null;
+    }
+    const rowsByID = new Map(rows.rows.map((row, index) => [resultRowID(rows, index), row] as const));
+    return editStatements(target.table, tab.dataEdits!, rowsByID);
+  }
+
+  function reviewDataEdits(tab: ObjectInfoTab) {
+    const statements = dataEditStatements(tab);
+    if (statements) {
+      openQueryTab(tab.node.profileID, tab.node.database ?? '', ['BEGIN;', ...statements.map((statement) => statement.sql), 'COMMIT;'].join('\n'));
+    }
+  }
+
+  /**
+   * Applies a table's pending edits in one transaction: checked and confirmed like
+   * any write, run with the transaction held open, and committed only when every
+   * UPDATE and DELETE found its row. Otherwise everything is rolled back.
+   */
+  async function applyDataEdits(tab: ObjectInfoTab) {
+    const statements = dataEditStatements(tab);
+    const profile = profiles.find((candidate) => candidate.id === tab.node.profileID);
+    if (!statements || !profile || tab.dataApplying) {
+      return;
+    }
+    const database = tab.node.database || profile.database;
+    const sql = statements.map((statement) => statement.sql).join('\n');
+    const request = domain.RunQueryRequest.createFrom({
+      profileId: profile.id,
+      database,
+      sql,
+      statements: [{ startOffset: 0, endOffset: sql.length, text: sql }],
+      mode: 'script',
+      limit: 1,
+      readOnly: false,
+      manualCommit: true,
+    });
+    const fail = (message: string) => updateObjectTab(tab.id, { dataApplying: false, dataEditError: message });
+
+    updateObjectTab(tab.id, { dataApplying: true, dataEditError: '' });
+    try {
+      const check = await CheckRun(request);
+      if (check.requiresConfirmation) {
+        const confirmed = await confirmRun({ check, profileName: profile.name || profile.id, database });
+        if (!confirmed) {
+          updateObjectTab(tab.id, { dataApplying: false });
+          return;
+        }
+      }
+      const response = await RunQuery(request);
+      const job = await waitForJob(profile.id, response.jobId);
+      const session = job.transactionSessionId;
+      const missing = statements.findIndex((statement, index) => (
+        job.resultSets[index] && job.resultSets[index].rowsAffected !== statement.expectRows
+      ));
+      if (job.status !== 'succeeded' || missing >= 0) {
+        if (session) {
+          await RollbackTransaction(profile.id, session).catch(() => undefined);
+        }
+        fail(job.status !== 'succeeded'
+          ? `Nothing was saved: ${jobStatusError(job)}`
+          : `Nothing was saved: the ${statements[missing].label} found no row. It changed or was deleted since the data was loaded; refresh and try again.`);
+        return;
+      }
+      if (session) {
+        await CommitTransaction(profile.id, session);
+      }
+      void DisposeJob(profile.id, job.jobId).catch(() => undefined);
+      const counts = statements.length;
+      showToast(`Saved ${counts} ${counts === 1 ? 'change' : 'changes'} to ${tab.node.objectName ?? tab.node.label}.`, 'info');
+      updateObjectTab(tab.id, { dataApplying: false, dataEdits: emptyEdits() });
+      const latest = objectTabsRef.current.find((candidate) => candidate.id === tab.id);
+      if (latest) {
+        void loadObjectData({ ...latest, dataApplying: false, dataRunning: false });
+      }
+    } catch (err) {
+      fail(`Nothing was saved: ${formatError(err)}`);
+    }
+  }
+
+  /** Polls a job until it ends; for runs no tab shows. */
+  async function waitForJob(profileID: string, jobID: string) {
+    for (;;) {
+      const job = await GetJob(profileID, jobID);
+      if (terminalStatuses.has(job.status)) {
+        return job;
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, 150));
     }
   }
 
@@ -4179,6 +4304,12 @@ export default function App() {
                 onDataFilterChange={(dataFilter) => updateObjectTab(activeObjectTab.id, { dataFilter })}
                 onOpenObject={(target) => openLinkedObjectInfo(activeObjectTab, target)}
                 onCopyText={copyResultText}
+                dataEditing={{
+                  onChange: (change) => updateDataEdits(activeObjectTab.id, change),
+                  onApply: () => void applyDataEdits(activeObjectTab),
+                  onReview: () => reviewDataEdits(activeObjectTab),
+                  onDiscard: () => updateObjectTab(activeObjectTab.id, { dataEdits: emptyEdits(), dataEditError: '' }),
+                }}
               />
             ) : (
               <Editor

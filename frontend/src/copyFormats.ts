@@ -158,7 +158,7 @@ export function sqlLiteral(value: unknown, column: CopyColumn): string {
 }
 
 /** Postgres's array input syntax, e.g. {1,NULL,"a b"}, so the column's type parses the elements. */
-function arrayLiteral(values: unknown[]): string {
+export function arrayLiteral(values: unknown[]): string {
   const element = (value: unknown): string => {
     if (value == null) {
       return 'NULL';

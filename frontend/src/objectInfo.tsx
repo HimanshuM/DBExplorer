@@ -1,6 +1,8 @@
 import { ErrorMessage } from './connectionErrors';
-import { Fragment, useState } from 'react';
-import { ChevronDown, ChevronRight, Copy, LoaderCircle, RefreshCw } from 'lucide-react';
+import { Fragment, useMemo, useState } from 'react';
+import { Check, ChevronDown, ChevronRight, Copy, FileCode2, LoaderCircle, Plus, RefreshCw, Undo2 } from 'lucide-react';
+import { domain } from '../wailsjs/go/models';
+import { addRow, countEdits, editTableFor, emptyEdits, type TableEdits } from './tableEdits';
 import { ClipboardSetText } from '../wailsjs/runtime/runtime';
 import { ClearableInput } from './components/ClearableInput';
 import {
@@ -15,6 +17,14 @@ import {
   type ExplorerTreeNodeKind,
 } from './types';
 
+/** What the Data section's editing calls back into; the app runs the SQL. */
+export type DataEditingHandlers = {
+  onChange: (change: (edits: TableEdits) => TableEdits) => void;
+  onApply: () => void;
+  onReview: () => void;
+  onDiscard: () => void;
+};
+
 export type ObjectLinkTarget = {
   kind: Extract<ExplorerTreeNodeKind, 'table' | 'view' | 'materialized_view' | 'sequence' | 'function' | 'type'>;
   schema: string;
@@ -28,6 +38,7 @@ export function ObjectInfoWorkspace({
   onDataFilterChange,
   onOpenObject,
   onCopyText,
+  dataEditing,
 }: {
   tab: ObjectInfoTab;
   onSectionChange: (section: ObjectInfoSection) => void;
@@ -35,6 +46,7 @@ export function ObjectInfoWorkspace({
   onDataFilterChange: (filter: string) => void;
   onOpenObject: (target: ObjectLinkTarget) => void;
   onCopyText: (text: string, summary: string) => void;
+  dataEditing?: DataEditingHandlers;
 }) {
   const info = tab.state.info;
   const sections: { id: ObjectInfoSection; label: string; enabled: boolean }[] = [
@@ -84,6 +96,7 @@ export function ObjectInfoWorkspace({
         onDataFilterChange={onDataFilterChange}
         onOpenObject={onOpenObject}
         onCopyText={onCopyText}
+        dataEditing={dataEditing}
       />
     </div>
   );
@@ -96,6 +109,7 @@ function ObjectInfoContent({
   onDataFilterChange,
   onOpenObject,
   onCopyText,
+  dataEditing,
 }: {
   tab: ObjectInfoTab;
   section: ObjectInfoSection;
@@ -103,8 +117,24 @@ function ObjectInfoContent({
   onDataFilterChange: (filter: string) => void;
   onOpenObject: (target: ObjectLinkTarget) => void;
   onCopyText: (text: string, summary: string) => void;
+  dataEditing?: DataEditingHandlers;
 }) {
   const [shownRows, setShownRows] = useState<number | null>(null);
+  // Editable when the table has a row key and the data came with its text copy.
+  const editTarget = useMemo(
+    () => (dataEditing ? editTableFor(tab.state.info, tab.data.schema) : null),
+    [dataEditing ? 1 : 0, tab.state.info, tab.data.schema],
+  );
+  const shownSchema = useMemo(
+    () => (editTarget && tab.data.schema
+      ? domain.ResultSchema.createFrom({ columns: tab.data.schema.columns.slice(0, editTarget.visibleColumns) })
+      : tab.data.schema),
+    [editTarget, tab.data.schema],
+  );
+  const columnEditable = useMemo(() => editTarget?.table.columns.map((column) => column.editable) ?? [], [editTarget]);
+  const edits = tab.dataEdits ?? emptyEdits();
+  const editCounts = countEdits(edits);
+  const pending = editCounts.total > 0;
 
   if (tab.state.loading) {
     return <div className="result-placeholder">Loading object info</div>;
@@ -130,27 +160,40 @@ function ObjectInfoContent({
             placeholder="Filter, e.g. status = 'active'"
             ariaLabel="data filter"
             title="WHERE clause only, without the WHERE keyword"
-            disabled={tab.dataRunning}
+            disabled={tab.dataRunning || pending}
             inputClassName="object-data-filter"
           />
+          {editTarget && dataEditing ? (
+            <button
+              type="button"
+              className="object-data-add"
+              onClick={() => dataEditing.onChange((current) => addRow(current).edits)}
+              disabled={tab.dataRunning || tab.dataApplying}
+              title="Add a row; untouched cells take the column's default"
+            >
+              <Plus size={14} strokeWidth={2} />
+              <span>Add row</span>
+            </button>
+          ) : null}
           <button
             type="button"
             className="icon-button object-data-refresh"
             onClick={onRefreshData}
-            disabled={tab.dataRunning}
+            disabled={tab.dataRunning || pending}
             aria-label={tab.dataRunning ? 'Loading data' : 'Refresh data'}
-            title={tab.dataRunning ? 'Loading data' : 'Refresh data'}
+            title={tab.dataRunning ? 'Loading data' : pending ? 'Apply or discard your changes first' : 'Refresh data'}
           >
             {tab.dataRunning ? <LoaderCircle size={14} strokeWidth={2} /> : <RefreshCw size={14} strokeWidth={2} />}
           </button>
         </div>
         {tab.dataError ? (
           <ErrorMessage message={tab.dataError} />
-        ) : tab.data.schema && tab.data.rows ? (
+        ) : shownSchema && tab.data.rows ? (
           <ResultTable
-            schema={tab.data.schema}
+            schema={shownSchema}
             rows={tab.data.rows}
             sourceTable={{ schema: tab.node.schema, name: tab.node.objectName ?? tab.node.label }}
+            editing={editTarget && dataEditing ? { edits, columnEditable, onChange: dataEditing.onChange } : undefined}
             onCopyText={onCopyText}
             onShownRowCountChange={setShownRows}
           />
@@ -159,6 +202,28 @@ function ObjectInfoContent({
             {tab.dataRunning ? 'Waiting for data' : 'Open the data tab to load a preview'}
           </div>
         )}
+        {dataEditing && (pending || tab.dataEditError) ? (
+          <div className={`pending-changes${tab.dataEditError ? ' failed' : ''}`} role="status">
+            <span className="pending-changes-summary">
+              {tab.dataEditError || describeEdits(editCounts)}
+            </span>
+            <button type="button" onClick={dataEditing.onReview} disabled={!pending || tab.dataApplying} title="Open the SQL these changes run in a new query tab">
+              <FileCode2 size={14} strokeWidth={2} />
+              <span>Review SQL</span>
+            </button>
+            <button type="button" onClick={dataEditing.onDiscard} disabled={tab.dataApplying} title="Throw away every pending change">
+              <Undo2 size={14} strokeWidth={2} />
+              <span>Discard</span>
+            </button>
+            <button type="button" className="primary" onClick={dataEditing.onApply} disabled={!pending || tab.dataApplying} title="Run the changes in one transaction">
+              {tab.dataApplying ? <LoaderCircle size={14} strokeWidth={2} className="spin" /> : <Check size={14} strokeWidth={2} />}
+              <span>Apply</span>
+            </button>
+          </div>
+        ) : null}
+        {dataEditing && !editTarget && tab.state.info?.kind === 'table' && tab.state.info.editability && !tab.state.info.editability.editable ? (
+          <div className="pending-changes read-only">Read-only: {tab.state.info.editability.reason}</div>
+        ) : null}
       </div>
     );
   }
@@ -758,4 +823,13 @@ export function objectKindLabel(kind: string) {
     default:
       return 'Table';
   }
+}
+
+function describeEdits(counts: ReturnType<typeof countEdits>) {
+  const parts = [
+    counts.updated ? `${counts.updated} changed` : '',
+    counts.inserted ? `${counts.inserted} new` : '',
+    counts.deleted ? `${counts.deleted} deleted` : '',
+  ].filter(Boolean);
+  return `Pending: ${parts.join(', ')} ${counts.total === 1 ? 'row' : 'rows'}`;
 }

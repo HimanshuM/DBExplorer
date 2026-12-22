@@ -1,3 +1,4 @@
+import type { TableEdits } from './tableEdits';
 import { domain } from '../wailsjs/go/models';
 import { type Environment } from './environment';
 
@@ -92,6 +93,11 @@ export type ObjectInfoTab = {
   dataActiveJobID: string;
   dataRunning: boolean;
   dataError: string;
+  /** Edits made in the Data grid, not yet applied. */
+  dataEdits?: TableEdits;
+  dataApplying?: boolean;
+  /** Why the last Apply failed; the edits are kept. */
+  dataEditError?: string;
 };
 
 export type JobStatusItem = {

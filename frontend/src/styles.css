@@ -2239,7 +2239,7 @@ th:first-child {
 
 .object-data {
   display: grid;
-  grid-template-rows: 40px minmax(0, 1fr);
+  grid-template-rows: 40px minmax(0, 1fr) auto;
   padding: 0;
 }
 
@@ -2250,7 +2250,10 @@ th:first-child {
 
 .object-data-toolbar {
   display: grid;
-  grid-template-columns: minmax(100px, auto) minmax(180px, 420px) 26px;
+  grid-template-columns: minmax(100px, auto) minmax(180px, 420px);
+  grid-auto-columns: auto;
+  grid-auto-flow: column;
+  justify-content: start;
   align-items: center;
   gap: 10px;
   min-width: 0;
@@ -3531,4 +3534,81 @@ th:first-child {
   height: 7px;
   border-radius: 50%;
   background: #e8b86b;
+}
+
+/* Editing table data */
+.object-data-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.result-grid .cell-edited {
+  background: #2f2614 !important;
+  box-shadow: inset 2px 0 0 #e8b86b;
+}
+
+.result-grid .row-inserted {
+  background: #15281d !important;
+}
+
+.result-grid .row-deleted {
+  background: #2a1619 !important;
+  color: #8b6a6e !important;
+  text-decoration: line-through;
+}
+
+.text-cell-editor {
+  width: 100%;
+  height: 100%;
+  padding: 0 7px;
+  border: 1px solid #7fa7ff;
+  border-radius: 0;
+  background: #0d1015;
+  color: #e6ebf3;
+  font: inherit;
+  outline: none;
+}
+
+.pending-changes {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 12px;
+  border-top: 1px solid #4a3a1c;
+  background: #1d1a12;
+  color: #f0c983;
+  font-size: 12px;
+}
+
+.pending-changes.failed {
+  border-top-color: #6a2a31;
+  background: #24161a;
+  color: #f4a3a9;
+}
+
+.pending-changes.read-only {
+  border-top-color: #272d37;
+  background: #151a21;
+  color: #8b96a8;
+}
+
+.pending-changes-summary {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.pending-changes button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
 }

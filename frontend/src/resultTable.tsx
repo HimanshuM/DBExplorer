@@ -12,6 +12,8 @@ import { domain } from '../wailsjs/go/models';
 import { COPY_FORMAT_LABELS, formatRows, type CopyColumn, type CopyFormat, type CopyTable } from './copyFormats';
 import { formatDuration } from './format';
 import { ValuePanel, type ValuePanelMode } from './valuePanel';
+import { addRow, deleteRows, editText, isNewRow, revertRows, setCell, type EditValue, type TableEdits } from './tableEdits';
+import { TextCellEditor } from './textCellEditor';
 
 const ROW_ID_KEY = '__dbExplorerRowId';
 
@@ -37,6 +39,15 @@ const resultGridTheme = themeDark.withParams({
 
 type GridRow = Record<string, unknown>;
 
+/** Turns on editing: changes are recorded in `edits`, not written anywhere. */
+export type GridEditing = {
+  edits: TableEdits;
+  /** Per result column: whether its cells can be edited. */
+  columnEditable: boolean[];
+  /** Applies a change to the pending edits; a function, so several in a row (a paste) all count. */
+  onChange: (change: (edits: TableEdits) => TableEdits) => void;
+};
+
 /** Shows or hides the value panel (Ctrl+I, or Cmd+I on macOS). */
 const VALUE_PANEL_CHORD = 'mod+i';
 
@@ -56,6 +67,7 @@ export function ResultTable({
   schema,
   rows,
   sourceTable,
+  editing,
   onCopyText,
   onShownRowCountChange,
 }: {
@@ -63,6 +75,7 @@ export function ResultTable({
   rows: domain.GetRowsResponse;
   /** The table the rows come from, when known: INSERT statements then name it. */
   sourceTable?: CopyTable;
+  editing?: GridEditing;
   /** Puts text on the clipboard; `summary` says what was copied, e.g. "3 rows as CSV". */
   onCopyText?: (text: string, summary: string) => void;
   /** How many rows the grid's filters let through, or null when they hide none. */
@@ -75,33 +88,112 @@ export function ResultTable({
   const tableRef = useRef<HTMLDivElement | null>(null);
   // The cell the value panel shows: the grid's focused cell, or a column picked in the row view.
   const [focus, setFocus] = useState<{ rowId: string; columnIndex: number } | null>(null);
-  const columnDefs = useMemo<ReactColDef[]>(() => (
-    schema.columns.map((column, columnIndex) => ({
-      colId: `result-column-${columnIndex}`,
-      key: columnKey(columnIndex),
-      label: column.name,
-      type: gridColumnType(column.type.category),
-      headerTooltip: column.type.dbTypeName
-        ? `${column.name} (${column.type.dbTypeName})`
-        : column.name,
-      valueFormatter: ({ value }) => formatCell(value, column.type.category),
-    }))
-  ), [schema.columns]);
+  // Callbacks the grid keeps (editable, cellClass, …) read the edits through
+  // refs, so the column definitions stay put while edits change.
+  const editsRef = useRef(editing?.edits);
+  editsRef.current = editing?.edits;
+  const onEditRef = useRef(editing?.onChange);
+  onEditRef.current = editing?.onChange;
+  const editable = Boolean(editing);
+  const columnEditableKey = editing?.columnEditable.join(',') ?? '';
 
-  const rowData = useMemo(() => (
-    rows.rows.map((row, rowIndex) => {
-      const absoluteRowIndex = rows.start + rowIndex;
-      const gridRow: Record<string, unknown> = {
-        [ROW_ID_KEY]: rows.rowKeys?.[rowIndex] || String(absoluteRowIndex),
+  // The loaded rows, as they came: an edit back to the original value is dropped.
+  const loadedRows = useMemo(() => {
+    const byID = new Map<string, unknown[]>();
+    rows.rows.forEach((row, rowIndex) => byID.set(resultRowID(rows, rowIndex), row));
+    return byID;
+  }, [rows]);
+  const loadedRowsRef = useRef(loadedRows);
+  loadedRowsRef.current = loadedRows;
+
+  const columnDefs = useMemo<ReactColDef[]>(() => {
+    const columnEditable = columnEditableKey.split(',').map((value) => value === 'true');
+    return schema.columns.map((column, columnIndex) => {
+      const def: ReactColDef = {
+        colId: `result-column-${columnIndex}`,
+        key: columnKey(columnIndex),
+        label: column.name,
+        type: gridColumnType(column.type.category),
+        headerTooltip: column.type.dbTypeName
+          ? `${column.name} (${column.type.dbTypeName})`
+          : column.name,
+        valueFormatter: ({ value, row }) => (
+          // A new row's untouched cell takes the column's default.
+          value === undefined && isNewRow(String(row?.id ?? '')) ? 'DEFAULT' : formatCell(value, column.type.category)
+        ),
       };
+      if (!editable || !columnEditable[columnIndex]) {
+        return def;
+      }
+      return {
+        ...def,
+        editable: ({ node }) => !editsRef.current?.deletes.includes(String(node.id)),
+        cellEditor: TextCellEditor,
+        valueSetter: ({ node, newValue }) => {
+          const rowID = String(node.id);
+          const value: EditValue = newValue === null || newValue === undefined ? null : editText(newValue);
+          const original = loadedRowsRef.current.get(rowID)?.[columnIndex];
+          onEditRef.current?.((edits) => setCell(edits, rowID, columnIndex, value, original));
+          // The edit lands through new row data, not by writing the grid's copy.
+          return false;
+        },
+        cellClass: ({ rowId }) => {
+          const edits = editsRef.current;
+          if (isNewRow(rowId)) {
+            return edits?.inserts.find((row) => row.id === rowId)?.values[columnIndex] !== undefined ? 'cell-edited' : null;
+          }
+          return edits?.updates[rowId]?.[columnIndex] !== undefined ? 'cell-edited' : null;
+        },
+      };
+    });
+  }, [schema.columns, editable, columnEditableKey]);
 
+  const rowData = useMemo(() => {
+    const loaded = rows.rows.map((row, rowIndex) => {
+      const rowID = resultRowID(rows, rowIndex);
+      const gridRow: Record<string, unknown> = { [ROW_ID_KEY]: rowID };
+      const cells = editing?.edits.updates[rowID];
       schema.columns.forEach((_, columnIndex) => {
-        gridRow[columnKey(columnIndex)] = row[columnIndex];
+        const edited = cells?.[columnIndex];
+        gridRow[columnKey(columnIndex)] = edited !== undefined ? edited : row[columnIndex];
       });
-
       return gridRow;
-    })
-  ), [rows.rowKeys, rows.rows, rows.start, schema.columns]);
+    });
+    const added = (editing?.edits.inserts ?? []).map((insert) => {
+      const gridRow: Record<string, unknown> = { [ROW_ID_KEY]: insert.id };
+      schema.columns.forEach((_, columnIndex) => {
+        gridRow[columnKey(columnIndex)] = insert.values[columnIndex];
+      });
+      return gridRow;
+    });
+    return [...loaded, ...added];
+  }, [rows, schema.columns, editing?.edits.updates, editing?.edits.inserts]);
+
+  // Row classes (deleted, new) depend on the edits, which the grid can't see: repaint.
+  const deletesKey = editing?.edits.deletes.join(',') ?? '';
+  useEffect(() => {
+    apiRef.current?.redrawRows();
+  }, [deletesKey, editing?.edits.updates, editing?.edits.inserts]);
+
+  // A row just added (from the menu or the toolbar): bring it into view and
+  // focus its first editable cell.
+  const knownNewRowsRef = useRef(new Set((editing?.edits.inserts ?? []).map((row) => row.id)));
+  useEffect(() => {
+    const inserts = editing?.edits.inserts ?? [];
+    const added = inserts.find((row) => !knownNewRowsRef.current.has(row.id));
+    knownNewRowsRef.current = new Set(inserts.map((row) => row.id));
+    const api = apiRef.current;
+    if (!added || !api) {
+      return;
+    }
+    const rowID = added.id;
+    api.ensureRowVisible(rowID);
+    const firstEditable = editing?.columnEditable.findIndex(Boolean) ?? -1;
+    if (firstEditable >= 0) {
+      // Focused, not opened: the first column is often an id best left to its default.
+      api.setFocusedCell({ rowId: rowID, colId: `result-column-${firstEditable}` });
+    }
+  }, [rowData, editing?.edits.inserts, editing?.columnEditable]);
 
   function maxPanelWidth() {
     const tableWidth = tableRef.current?.clientWidth ?? window.innerWidth;
@@ -200,7 +292,65 @@ export function ResultTable({
         setPanelOpen(!panelOpen);
       },
     };
-    return [showValue, { isSeparator: true }, ...copyMenuItems(ctx, items)];
+    return [showValue, ...editMenuItems(ctx), { isSeparator: true }, ...copyMenuItems(ctx, items)];
+  }
+
+  /** Set to NULL, Add row, Delete and Revert, for the clicked or selected rows. */
+  function editMenuItems(ctx: BodyMenuContext): ReactMenuItem[] {
+    const api = apiRef.current;
+    const edits = editsRef.current;
+    const change = onEditRef.current;
+    if (!api || !edits || !change || !editing) {
+      return [];
+    }
+    const selection = api.getSelection();
+    const rowIDs = selection.selectedRowIds.length > 0 && selection.selectedRowIds.includes(ctx.rowId)
+      ? selection.selectedRowIds.map(String)
+      : [ctx.rowId];
+    const rowsLabel = rowIDs.length === 1 ? 'row' : `${rowIDs.length} rows`;
+    const deletedSet = new Set(edits.deletes);
+    const changed = rowIDs.some((rowID) => deletedSet.has(rowID) || isNewRow(rowID) || edits.updates[rowID]);
+
+    // NULL goes into the clicked cell, or every cell of a selected range.
+    const rangeCells = selection.kind === 'range' && (selection.rangeCells?.length ?? 0) > 1
+      ? selection.rangeCells!.map((cell) => ({ rowId: String(cell.rowId), colId: cell.colId }))
+      : [];
+    const clickedColumn = clickedColumnIndex(api, ctx);
+    const nullCells = (rangeCells.length > 0 ? rangeCells : clickedColumn === null ? [] : [{ rowId: ctx.rowId, colId: `result-column-${clickedColumn}` }])
+      .map((cell) => ({ rowId: cell.rowId, column: resultColumnIndex(cell.colId) }))
+      .filter((cell): cell is { rowId: string; column: number } => (
+        cell.column !== null && editing.columnEditable[cell.column] && !deletedSet.has(cell.rowId)
+      ));
+
+    return [
+      { isSeparator: true },
+      {
+        id: 'setNull',
+        label: nullCells.length > 1 ? `Set ${nullCells.length} cells to NULL` : 'Set to NULL',
+        disabled: nullCells.length === 0,
+        onClick: () => change((current) => nullCells.reduce(
+          (next, cell) => setCell(next, cell.rowId, cell.column, null, loadedRowsRef.current.get(cell.rowId)?.[cell.column]),
+          current,
+        )),
+      },
+      {
+        id: 'addRow',
+        label: 'Add row',
+        onClick: () => change((current) => addRow(current).edits),
+      },
+      {
+        id: 'deleteRows',
+        label: `Delete ${rowsLabel}`,
+        disabled: rowIDs.every((rowID) => deletedSet.has(rowID)),
+        onClick: () => change((current) => deleteRows(current, rowIDs)),
+      },
+      {
+        id: 'revertRows',
+        label: `Revert ${rowsLabel}`,
+        disabled: !changed,
+        onClick: () => change((current) => revertRows(current, rowIDs)),
+      },
+    ];
   }
 
   function copyMenuItems(ctx: BodyMenuContext, items: ReactMenuItem[]): ReactMenuItem[] {
@@ -290,6 +440,9 @@ export function ResultTable({
         className="result-grid"
         rowData={rowData}
         columnDefs={columnDefs}
+        getRowClass={editable ? ({ rowId }) => (
+          editsRef.current?.deletes.includes(rowId) ? 'row-deleted' : isNewRow(rowId) ? 'row-inserted' : null
+        ) : undefined}
         rowIdKey={ROW_ID_KEY}
         rowNumbers
         rowSelection
@@ -360,6 +513,11 @@ export function resultLabel(rows: domain.GetRowsResponse, job?: domain.JobSummar
     return `Results: ${rows.rowCount} rows${durationSuffix}`;
   }
   return `Results: ${rows.rows.length} loaded${durationSuffix}`;
+}
+
+/** The grid's ID for a loaded row: its key from the backend, else its position. */
+export function resultRowID(rows: domain.GetRowsResponse, rowIndex: number) {
+  return rows.rowKeys?.[rowIndex] || String(rows.start + rowIndex);
 }
 
 function formatCell(value: unknown, category?: string) {
