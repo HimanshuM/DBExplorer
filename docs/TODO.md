@@ -1,0 +1,27 @@
+# TODO
+
+Everyday usability features that are still missing. The bigger, longer-term directions are in [product-vision.md](product-vision.md).
+
+## Highest value
+
+- [ ] **Edit table data in the results grid.** Edit cells on table tabs, add and delete rows, and show a "pending changes" bar with Review SQL / Apply / Discard. Review SQL goes through the existing dry-run and Prod-confirmation path.
+- [ ] **Explicit transaction mode.** A per-tab autocommit / manual toggle, Commit and Rollback buttons, and a status-bar marker while a transaction is open. Builds on the per-job Postgres session.
+- [ ] **Explain / Explain Analyze from the editor.** A shortcut and a plain tree view of the plan: each node's cost and rows, the slowest node highlighted, and a warning on sequential scans of big tables. First step towards direction 5 in the vision doc.
+- [ ] **Generate SQL from the tree.** Table context menu: CREATE DDL, a SELECT listing every column, and INSERT and UPDATE templates.
+
+## Cheap wins
+
+- [ ] **Copy from the grid in different shapes:** CSV or TSV, Markdown, JSON, an `IN (...)` list, or INSERT statements for the selected rows.
+- [ ] **A detail view for one cell or row:** a side panel for long text, pretty-printed JSON and JSONB, and arrays.
+- [ ] **Query parameters:** when the SQL contains `:name` or `$1`, ask for the values before running and remember them per script.
+- [ ] **Snippets / saved queries** with names and tags, separate from scripts.
+- [ ] **Rerun a history entry against another connection.**
+- [ ] **Multiple statements in one run:** one result tab per statement, with a "stop on error" or "continue" choice.
+- [ ] **Find in results** (Ctrl+F within the grid), and showing how many rows the quick filter matched, e.g. "23 of 1,000".
+
+## Somewhat larger
+
+- [ ] **Activity view:** live `pg_stat_activity` with cancel and terminate, plus a lock view.
+- [ ] **Import CSV into a table**, with column mapping and a dry-run preview.
+- [ ] **SSH tunnels and SSL/TLS settings on connections.**
+- [ ] **Restore the session on restart:** open object tabs, scroll positions and last results (or at least the last query per tab).
