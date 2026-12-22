@@ -6,3 +6,6 @@ build/bin/
 # Frontend generated artifacts
 frontend/dist/
 frontend/node_modules/
+
+# Untracked image kept out of the repo for now
+frontend/src/icons/image_24feb28e.png
