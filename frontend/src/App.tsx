@@ -205,6 +205,53 @@ const CONTINUE_ON_ERROR_STORAGE_KEY = 'db-explorer:continue-on-error:v1';
  * of order, and a running job's last result-set event can land after its
  * completion. A finished job never goes back to running.
  */
+/** A saved object tab, back as a tab whose info loads once it is shown. */
+function objectTabFromWorkspace(saved: domain.WorkspaceObjectTab): ObjectInfoTab {
+  const node: ExplorerTreeNode = {
+    id: explorerNodeID('object', saved.profileId, saved.database, saved.schema, saved.kind, saved.name),
+    label: saved.name,
+    kind: saved.kind as ExplorerTreeNode['kind'],
+    profileID: saved.profileId,
+    database: saved.database,
+    schema: saved.schema,
+    objectName: saved.name,
+    expanded: false,
+    loaded: true,
+    loading: false,
+    children: [],
+  };
+  return {
+    id: objectInfoTabID(node),
+    title: saved.name,
+    node,
+    section: (saved.section || 'overview') as ObjectInfoTab['section'],
+    state: { loading: false, error: '', info: null },
+    data: { schema: null, rows: null },
+    dataFilter: saved.dataFilter ?? '',
+    dataJob: null,
+    dataActiveJobID: '',
+    dataRunning: false,
+    dataError: '',
+  };
+}
+
+/** One line on how a run ended: its error, its command tag, or its row count. */
+function lastRunSummary(summary: domain.JobSummary) {
+  if (summary.status !== 'succeeded') {
+    return summary.error?.message || summary.status;
+  }
+  const last = summary.resultSets[summary.resultSets.length - 1];
+  if (!last) {
+    return '';
+  }
+  const statements = summary.resultSets.length > 1 ? `${summary.resultSets.length} statements, last: ` : '';
+  if (last.commandTag && !/^SELECT\b/i.test(last.commandTag)) {
+    return `${statements}${last.commandTag}`;
+  }
+  const rows = last.rowCountKnown ? last.rowCount : last.rowsAffected;
+  return `${statements}${rows.toLocaleString()} ${rows === 1 ? 'row' : 'rows'}`;
+}
+
 function isStaleJobSummary(current: domain.JobSummary | null | undefined, next: domain.JobSummary) {
   return Boolean(
     current
@@ -387,6 +434,13 @@ export default function App() {
   const activityTabsRef = useRef<ActivityTab[]>([]);
   activityTabsRef.current = activityTabs;
   const confirmResolveRef = useRef<((confirmed: boolean) => void) | null>(null);
+  // Each script tab's editor cursor, selection and scroll (Monaco view state, as JSON).
+  // Kept out of React state: it changes on every keystroke and only matters on remount.
+  const viewStatesRef = useRef<Map<string, string>>(new Map());
+  // Bumped to save the workspace when only something outside React state changed.
+  const [workspaceSaveRequest, setWorkspaceSaveRequest] = useState(0);
+  // Runs of script tabs, by job: what ran, to remember as the tab's last run.
+  const lastRunJobsRef = useRef<Map<string, { tabID: string; sql: string; database: string }>>(new Map());
   const [activeWorkspaceTabID, setActiveWorkspaceTabID] = useState('query_1');
   const [profiles, setProfiles] = useState<domain.ConnProfile[]>([]);
   const [selectedProfileID, setSelectedProfileID] = useState('');
@@ -637,13 +691,10 @@ export default function App() {
     objectTabsRef.current = objectTabs;
   }, [objectTabs]);
 
-  useEffect(() => {
-    activeTabIDRef.current = activeTabID;
-  }, [activeTabID]);
-
-  useEffect(() => {
-    activeWorkspaceTabIDRef.current = activeWorkspaceTabID;
-  }, [activeWorkspaceTabID]);
+  // Set while rendering, not in an effect: the editor's mount callback (a child
+  // effect, which runs first) reads which tab it belongs to.
+  activeTabIDRef.current = activeTabID;
+  activeWorkspaceTabIDRef.current = activeWorkspaceTabID;
 
   useEffect(() => {
     try {
@@ -749,6 +800,11 @@ export default function App() {
         const restoredTabs = workspace.tabs
           .map((script, index) => editorTabFromScript(domain.ScriptTabState.createFrom(script), index + 1))
           .filter((tab) => tab.id);
+        workspace.tabs.forEach((script) => {
+          if (script.id && script.viewState) {
+            viewStatesRef.current.set(script.id, script.viewState);
+          }
+        });
         if (restoredTabs.length > 0) {
           const activeID = restoredTabs.some((tab) => tab.id === workspace.activeTabId)
             ? workspace.activeTabId
@@ -757,6 +813,30 @@ export default function App() {
           setActiveTabID(activeID);
           setActiveWorkspaceTabID(activeID);
           tabCounterRef.current = Math.max(1, ...restoredTabs.map((tab) => queryTabIndex(tab.id)));
+        }
+
+        // Object and Activity tabs come back as they were, but load nothing until shown.
+        const savedProfiles = await ListProfiles().catch(() => [] as domain.ConnProfile[]);
+        const knownProfiles = new Map(savedProfiles.map((profile) => [profile.id, profile.name || profile.id]));
+        if (canceled) {
+          return;
+        }
+        const restoredObjectTabs = (workspace.objectTabs ?? [])
+          .filter((saved) => knownProfiles.has(saved.profileId))
+          .map(objectTabFromWorkspace);
+        const restoredActivityTabs = (workspace.activityTabs ?? [])
+          .filter((saved) => knownProfiles.has(saved.profileId))
+          .map((saved) => ({
+            id: `activity:${saved.profileId}`,
+            profileID: saved.profileId,
+            database: saved.database,
+            title: `Activity: ${knownProfiles.get(saved.profileId)}`,
+          }));
+        setObjectTabs(restoredObjectTabs);
+        setActivityTabs(restoredActivityTabs);
+        const front = workspace.activeWorkspaceTabId;
+        if (front && [...restoredObjectTabs, ...restoredActivityTabs].some((tab) => tab.id === front)) {
+          setActiveWorkspaceTabID(front);
         }
       } catch (err) {
         showErrorToast(`Could not restore saved scripts: ${formatError(err)}`);
@@ -788,8 +868,19 @@ export default function App() {
 
     workspaceSaveTimeoutRef.current = window.setTimeout(() => {
       const workspace = domain.ScriptWorkspace.createFrom({
-        tabs: tabsRef.current.map(scriptStateFromTab),
-        activeTabId: activeTabID,
+        tabs: tabsRef.current.map((tab) => scriptStateFromTab(tab, viewStatesRef.current.get(tab.id))),
+        activeTabId: activeTabIDRef.current,
+        objectTabs: objectTabsRef.current.map((tab) => ({
+          profileId: tab.node.profileID,
+          database: tab.node.database ?? '',
+          schema: tab.node.schema ?? '',
+          name: tab.node.objectName ?? tab.node.label,
+          kind: tab.node.kind,
+          section: tab.section,
+          dataFilter: tab.dataFilter,
+        })),
+        activityTabs: activityTabsRef.current.map((tab) => ({ profileId: tab.profileID, database: tab.database })),
+        activeWorkspaceTabId: activeWorkspaceTabIDRef.current,
       });
       void SaveWorkspace(workspace).catch((err) => {
         showErrorToast(`Could not remember open scripts: ${formatError(err)}`);
@@ -803,7 +894,7 @@ export default function App() {
         workspaceSaveTimeoutRef.current = null;
       }
     };
-  }, [tabs, activeTabID]);
+  }, [tabs, activeTabID, objectTabs, activityTabs, activeWorkspaceTabID, workspaceSaveRequest]);
 
   useEffect(() => {
     if (!workspaceLoadedRef.current) {
@@ -1347,6 +1438,7 @@ export default function App() {
     function applyCompletedJob(rawSummary: unknown) {
       const summary = domain.JobSummary.createFrom(rawSummary);
       noteHistoryJobEnded(summary);
+      recordLastRun(summary);
       const transactionTabID = transactionJobsRef.current.get(summary.jobId);
       if (transactionTabID) {
         transactionJobsRef.current.delete(summary.jobId);
@@ -1719,6 +1811,37 @@ export default function App() {
   const handleEditorMount: OnMount = (mountedEditor) => {
     editorRef.current = mountedEditor;
     setEditorMountCount((count) => count + 1);
+
+    // The editor is remounted per tab: put its cursor and scroll back, and keep them up to date.
+    const viewTabID = activeTabIDRef.current;
+    const savedView = viewStatesRef.current.get(viewTabID);
+    if (savedView) {
+      // On the next frame: restoring inside the mount callback cancels work Monaco
+      // still has pending for the new model, which surfaces as a "Canceled" error.
+      window.requestAnimationFrame(() => {
+        if (!mountedEditor.getModel()) {
+          return;
+        }
+        try {
+          mountedEditor.restoreViewState(JSON.parse(savedView));
+        } catch {
+          viewStatesRef.current.delete(viewTabID);
+        }
+      });
+    }
+    let viewTimer = 0;
+    const rememberView = () => {
+      window.clearTimeout(viewTimer);
+      viewTimer = window.setTimeout(() => {
+        const view = mountedEditor.saveViewState();
+        if (view && mountedEditor.getModel()) {
+          viewStatesRef.current.set(viewTabID, JSON.stringify(view));
+          setWorkspaceSaveRequest((count) => count + 1);
+        }
+      }, 300);
+    };
+    mountedEditor.onDidChangeCursorSelection(rememberView);
+    mountedEditor.onDidScrollChange(rememberView);
     const identifierDecorations = mountedEditor.createDecorationsCollection();
     const refreshIdentifierDecorations = () => {
       const model = mountedEditor.getModel();
@@ -1855,6 +1978,24 @@ export default function App() {
       refreshIdentifierDecorations();
     });
   };
+
+  /** A script tab's run finished: remember it as the tab's last run. */
+  function recordLastRun(summary: domain.JobSummary) {
+    const run = lastRunJobsRef.current.get(summary.jobId);
+    if (!run) {
+      return;
+    }
+    lastRunJobsRef.current.delete(summary.jobId);
+    updateTab(run.tabID, {
+      lastRun: {
+        sql: run.sql,
+        database: run.database,
+        at: summary.endedAt || Date.now(),
+        status: summary.status,
+        summary: lastRunSummary(summary),
+      },
+    });
+  }
 
   /** A manual-commit job finished: note whether it left the tab's transaction open. */
   function applyTransactionState(tabID: string, summary: domain.JobSummary) {
@@ -2428,13 +2569,15 @@ export default function App() {
    * the result shows as a plan. 'analyze' executes the statement, so it is checked and
    * confirmed like any run of it.
    */
-  async function executeQuery(openInNewResultTab: boolean, wholeScript = false, explain?: 'plan' | 'analyze') {
+  async function executeQuery(openInNewResultTab: boolean, wholeScript = false, explain?: 'plan' | 'analyze', rerunSQL?: string) {
     const profile = selectedProfile;
     const tab = activeTab;
     const editorText = editorRef.current?.getModel()?.getValue() ?? tab?.sql ?? '';
-    const target: SQLExecutionTarget = wholeScript
-      ? { sql: editorText.trim(), mode: 'script', startOffset: 0, endOffset: editorText.length }
-      : getSQLExecutionTarget(editorRef.current, tab?.sql ?? '');
+    const target: SQLExecutionTarget = rerunSQL !== undefined
+      ? { sql: rerunSQL, mode: splitSQLStatements(rerunSQL).length > 1 ? 'script' : 'statement', startOffset: 0, endOffset: rerunSQL.length }
+      : wholeScript
+        ? { sql: editorText.trim(), mode: 'script', startOffset: 0, endOffset: editorText.length }
+        : getSQLExecutionTarget(editorRef.current, tab?.sql ?? '');
 
     if (!profile) {
       if (tab) {
@@ -2599,6 +2742,7 @@ export default function App() {
       if (inTransaction) {
         transactionJobsRef.current.set(response.jobId, tab.id);
       }
+      lastRunJobsRef.current.set(response.jobId, { tabID: tab.id, sql, database });
       window.setTimeout(() => jobOwnersRef.current.delete(response.jobId), 10 * 60 * 1000);
       noteHistoryRun(response.jobId, {
         profileId: profile.id,
@@ -2614,6 +2758,7 @@ export default function App() {
         if (transactionJobsRef.current.delete(response.jobId)) {
           applyTransactionState(tab.id, early);
         }
+        recordLastRun(early);
         if (resultTabID) {
           updateQueryResultTab(tab.id, resultTabID, { activeJobID: '', job: early, running: false });
           if (shouldLoadResults(early)) {
@@ -2857,6 +3002,22 @@ export default function App() {
     setSelectedExplorerNodeID(node.id);
     openObjectInfoTab(node);
   }
+
+  // A restored object tab loads its info, and its data if that section was open,
+  // only once it is shown.
+  useEffect(() => {
+    const tab = activeObjectTab;
+    if (!tab) {
+      return;
+    }
+    if (!tab.state.info && !tab.state.loading && !tab.state.error) {
+      void loadObjectInfo(tab.id, tab.node);
+      return;
+    }
+    if (tab.section === 'data' && tab.state.info && !tab.data.schema && !tab.dataRunning && !tab.dataError && !tab.dataJob) {
+      void loadObjectData(tab);
+    }
+  }, [activeObjectTab]);
 
   async function loadObjectInfo(tabID: string, node: ExplorerTreeNode) {
     updateObjectTab(tabID, { state: { loading: true, error: '', info: null } });
@@ -4541,6 +4702,24 @@ export default function App() {
                     </span>
                   ) : (
                     <>
+                      {activeTab?.lastRun && !activeResultTab ? (
+                        <div className="last-run">
+                          <span className="last-run-meta">
+                            Last run {new Date(activeTab.lastRun.at).toLocaleString()}
+                            {activeTab.lastRun.summary ? ` · ${activeTab.lastRun.summary}` : ''}
+                          </span>
+                          <code className="last-run-sql" title={activeTab.lastRun.sql}>{activeTab.lastRun.sql.replace(/\s+/g, ' ').trim()}</code>
+                          <button
+                            type="button"
+                            disabled={Boolean(runDisabledReason)}
+                            title={runDisabledReason || 'Run this again; nothing runs on its own after a restart'}
+                            onClick={() => void executeQuery(false, false, undefined, activeTab.lastRun!.sql)}
+                          >
+                            <Play size={14} strokeWidth={2} />
+                            Run again
+                          </button>
+                        </div>
+                      ) : null}
                       <span className="placeholder-line">Run a query to see its results here.</span>
                       <span className="placeholder-hint">
                         <kbd>Ctrl</kbd>+<kbd>Enter</kbd> runs the statement at the cursor, or the selection;{' '}

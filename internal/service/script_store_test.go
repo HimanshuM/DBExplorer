@@ -126,3 +126,40 @@ func TestScriptStoreWorkspacePreservesUnsavedEditorBuffer(t *testing.T) {
 		t.Fatalf("expected saved SQL marker, got %q", tab.SavedSQL)
 	}
 }
+
+func TestScriptStoreWorkspaceRoundTripsSessionState(t *testing.T) {
+	dir := t.TempDir()
+	store := NewScriptStore(filepath.Join(dir, "workspace.json"), filepath.Join(dir, "scripts"))
+	workspace := domain.ScriptWorkspace{
+		ActiveTabID: "query_1",
+		Tabs: []domain.ScriptTabState{{
+			ID:        "query_1",
+			SQL:       "select 1;",
+			ViewState: `{"cursorState":[]}`,
+			LastRun:   &domain.LastRunState{SQL: "select 1", Database: "app", At: 42, Status: "succeeded", Summary: "1 row"},
+		}},
+		ObjectTabs: []domain.WorkspaceObjectTab{{
+			ProfileID: "local", Database: "app", Schema: "public", Name: "customers",
+			Kind: domain.ExplorerObjectKindTable, Section: "data", DataFilter: "id > 3",
+		}},
+		ActivityTabs:         []domain.WorkspaceActivityTab{{ProfileID: "local", Database: "app"}},
+		ActiveWorkspaceTabID: "activity:local",
+	}
+	if err := store.SaveWorkspace(context.Background(), workspace); err != nil {
+		t.Fatalf("SaveWorkspace: %v", err)
+	}
+	loaded, err := store.LoadWorkspace(context.Background())
+	if err != nil {
+		t.Fatalf("LoadWorkspace: %v", err)
+	}
+	tab := loaded.Tabs[0]
+	if tab.ViewState != workspace.Tabs[0].ViewState || tab.LastRun == nil || *tab.LastRun != *workspace.Tabs[0].LastRun {
+		t.Fatalf("script tab state lost: %+v", tab)
+	}
+	if len(loaded.ObjectTabs) != 1 || loaded.ObjectTabs[0] != workspace.ObjectTabs[0] {
+		t.Fatalf("object tabs lost: %+v", loaded.ObjectTabs)
+	}
+	if len(loaded.ActivityTabs) != 1 || loaded.ActivityTabs[0] != workspace.ActivityTabs[0] || loaded.ActiveWorkspaceTabID != "activity:local" {
+		t.Fatalf("activity tabs or active tab lost: %+v", loaded)
+	}
+}

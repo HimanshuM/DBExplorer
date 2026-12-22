@@ -20,11 +20,15 @@ export function editorTabFromScript(script: domain.ScriptTabState, fallbackIndex
     activeResultTabID: '',
     running: false,
     error: '',
+    lastRun: script.lastRun?.sql ? { ...script.lastRun } : undefined,
   };
 }
 
-export function scriptStateFromTab(tab: EditorTab): domain.ScriptTabState {
+/** A tab as the workspace file keeps it; viewState is the editor's cursor and scroll, as JSON. */
+export function scriptStateFromTab(tab: EditorTab, viewState = ''): domain.ScriptTabState {
   return domain.ScriptTabState.createFrom({
+    viewState,
+    lastRun: tab.lastRun,
     id: tab.id,
     title: tab.title,
     path: tab.path,

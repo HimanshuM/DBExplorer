@@ -24,4 +24,4 @@ Everyday usability features that are still missing. The bigger, longer-term dire
 - [x] **Activity view:** right-click a connection or database → Show activity. Live sessions (refreshed every 2 s) with who waits on whom, long open transactions flagged, Cancel query and Terminate (confirmed), and a Locks view.
 - [ ] **Import CSV into a table**, with column mapping and a dry-run preview.
 - [ ] **SSH tunnels and SSL/TLS settings on connections.**
-- [ ] **Restore the session on restart:** open object tabs, scroll positions and last results (or at least the last query per tab).
+- [x] **Restore the session on restart:** object and Activity tabs (with their section and data filter) and the tab in front come back; each script keeps its cursor and scroll; a script's last run shows with Run again. Nothing runs on its own, and restored tabs load only when shown.

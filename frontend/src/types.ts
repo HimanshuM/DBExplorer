@@ -66,6 +66,17 @@ export type EditorTab = {
   manualCommit?: boolean;
   /** The manual-commit transaction this tab has open. */
   transaction?: OpenTransaction;
+  /** What the tab ran last; kept across restarts so it can be run again. */
+  lastRun?: LastRun;
+};
+
+export type LastRun = {
+  sql: string;
+  database: string;
+  at: number;
+  status: string;
+  /** e.g. "20 rows", "UPDATE 3", or the error. */
+  summary: string;
 };
 
 export type OpenTransaction = {
