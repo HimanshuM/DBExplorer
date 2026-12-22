@@ -858,6 +858,7 @@ export namespace domain {
 	    limit?: number;
 	    readOnly: boolean;
 	    continueOnError: boolean;
+	    rollBack: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new RunQueryRequest(source);
@@ -873,6 +874,7 @@ export namespace domain {
 	        this.limit = source["limit"];
 	        this.readOnly = source["readOnly"];
 	        this.continueOnError = source["continueOnError"];
+	        this.rollBack = source["rollBack"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

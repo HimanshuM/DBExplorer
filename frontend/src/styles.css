@@ -3281,3 +3281,197 @@ th:first-child {
   gap: 10px;
   justify-self: end;
 }
+
+/* Explain plans */
+.plan-view {
+  display: flex;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  flex-direction: column;
+}
+
+.plan-view-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 36px;
+  padding: 0 8px;
+  border-bottom: 1px solid #272d37;
+}
+
+.plan-view-summary {
+  display: flex;
+  flex: 1;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  min-width: 0;
+  color: #8b96a8;
+  font-size: 12px;
+}
+
+.plan-view-summary > span:first-child {
+  color: #d7dde8;
+  font-weight: 600;
+}
+
+.plan-view-warning-count,
+.plan-node-warning {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: #e8b86b;
+}
+
+.plan-view-notice {
+  color: #8fc7a0;
+}
+
+.plan-view-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+
+.plan-view-json {
+  flex: 1;
+  min-height: 0;
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  color: #c9d1dd;
+  font-family: 'JetBrains Mono', Menlo, Consolas, monospace;
+  font-size: 12px;
+  user-select: text;
+}
+
+.plan-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.plan-table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  height: 28px;
+  padding: 0 10px;
+  border-bottom: 1px solid #272d37;
+  background: #161b22;
+  color: #8b96a8;
+  font-weight: 600;
+  text-align: left;
+  white-space: nowrap;
+}
+
+.plan-table td {
+  padding: 5px 10px;
+  border-bottom: 1px solid #1e242d;
+  vertical-align: top;
+}
+
+.plan-table .number {
+  width: 1%;
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.plan-table tr.slowest td {
+  background: #2a2318;
+}
+
+.plan-table tr.slowest td:first-child {
+  box-shadow: inset 3px 0 0 #e8b86b;
+}
+
+.plan-table tr.never-run td {
+  color: #6f7b8d;
+}
+
+.plan-node {
+  user-select: text;
+}
+
+.plan-node-title {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.plan-node-toggle {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #8b96a8;
+}
+
+.plan-node-name {
+  color: #d7dde8;
+  font-weight: 600;
+}
+
+.plan-node-detail,
+.plan-node-warning {
+  padding-left: 22px;
+  color: #8b96a8;
+  font-family: 'JetBrains Mono', Menlo, Consolas, monospace;
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+
+.plan-node-warning {
+  display: flex;
+  font-family: inherit;
+}
+
+.plan-badge {
+  padding: 0 6px;
+  border-radius: 8px;
+  background: #4a3a1c;
+  color: #f0c983;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 16px;
+}
+
+.plan-badge.muted {
+  background: #232a34;
+  color: #8b96a8;
+}
+
+.plan-estimate {
+  color: #6f7b8d;
+}
+
+.plan-share {
+  position: relative;
+  width: 160px;
+  min-width: 160px;
+}
+
+.plan-share-bar {
+  position: absolute;
+  top: 7px;
+  left: 10px;
+  max-width: calc(100% - 20px);
+  height: 14px;
+  border-radius: 3px;
+  background: #2f4a7a;
+}
+
+.plan-share-text {
+  position: relative;
+  padding-left: 4px;
+  color: #d7dde8;
+  font-variant-numeric: tabular-nums;
+}

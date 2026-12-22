@@ -24,6 +24,9 @@ type RunQueryRequest struct {
 	ReadOnly   bool             `json:"readOnly"`
 	// With several statements, run the rest after one fails instead of stopping.
 	ContinueOnError bool `json:"continueOnError"`
+	// Run inside a transaction that is always rolled back, so the data is left
+	// as it was (Explain Analyze of a write). Safety checks still apply as usual.
+	RollBack bool `json:"rollBack"`
 }
 
 type RunQueryResponse struct {

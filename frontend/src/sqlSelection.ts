@@ -112,7 +112,7 @@ function findStatementAtOffset(source: string, cursorOffset: number): SQLExecuti
   return statement;
 }
 
-function splitSQLStatements(source: string): SQLExecutionTarget[] {
+export function splitSQLStatements(source: string): SQLExecutionTarget[] {
   const statements: SQLExecutionTarget[] = [];
   let statementStart = 0;
   let index = 0;

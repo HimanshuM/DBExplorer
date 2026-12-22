@@ -167,6 +167,12 @@ func (qr *QueryRunner) RunQuery(ctx context.Context, req domain.RunQueryRequest)
 			return nil, fmt.Errorf("make session read-only: %w", err)
 		}
 	}
+	if req.RollBack {
+		if _, err := h.conn.Exec(ctx, "begin"); err != nil {
+			_ = session.Close()
+			return nil, fmt.Errorf("begin the rolled-back transaction: %w", err)
+		}
+	}
 
 	next := atomic.AddUint64(&qr.jobCounter, 1)
 	jobID := domain.JobID(fmt.Sprintf("job_%d", next))
@@ -185,6 +191,9 @@ func (qr *QueryRunner) RunQuery(ctx context.Context, req domain.RunQueryRequest)
 		resultSets: make([]domain.ResultSetSummary, 0),
 		done:       make(chan struct{}),
 	}
+	if req.RollBack {
+		job.notice = rolledBackNotice
+	}
 
 	qr.registry.Put(job)
 	queued := job.snapshot()
@@ -195,8 +204,14 @@ func (qr *QueryRunner) RunQuery(ctx context.Context, req domain.RunQueryRequest)
 	return &jobHandle{id: jobID, sessionID: h.info.ID, backendPID: h.info.BackendPID}, nil
 }
 
+const rolledBackNotice = "Ran inside a transaction that was rolled back, so no data changed."
+
 func (qr *QueryRunner) runJob(ctx context.Context, job *Job, session *sessionHandle) {
 	defer func() {
+		if job.request.RollBack {
+			// Closing the session would roll back too; doing it first makes it explicit.
+			_, _ = session.conn.Exec(context.Background(), "rollback")
+		}
 		qr.releaseJobSession(context.Background(), job)
 		closeJobDone(job)
 	}()
@@ -324,6 +339,9 @@ func (qr *QueryRunner) runStatements(ctx context.Context, job *Job, session *ses
 // without COMMIT, or a failure before it): the job's session closes when the
 // job ends, and Postgres then rolls the transaction back.
 func (qr *QueryRunner) noteOpenTransaction(job *Job, session *sessionHandle) {
+	if job.request.RollBack {
+		return // the transaction is ours, and its notice already says so
+	}
 	var notice string
 	switch session.conn.PgConn().TxStatus() {
 	case 'T':

@@ -45,6 +45,10 @@ func TestAnalyzeClassifiesStatements(t *testing.T) {
 		{"explain delete from t", domain.StatementRead, false, false},
 		{"explain analyze delete from t", domain.StatementDelete, true, true},
 		{"explain (analyze, buffers) update t set a = 1 where id = 1", domain.StatementUpdate, true, false},
+		// What the editor's Explain and Explain Analyze send.
+		{"EXPLAIN (FORMAT JSON)\ndelete from t", domain.StatementRead, false, false},
+		{"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)\ndelete from t", domain.StatementDelete, true, true},
+		{"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)\n-- tidy up\nupdate t set a = 1 where id = 1", domain.StatementUpdate, true, false},
 		{"begin", domain.StatementSession, false, false},
 		{"set statement_timeout = '5s'", domain.StatementSession, false, false},
 		{"do $$ begin delete from t; end $$", domain.StatementOther, true, false},

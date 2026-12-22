@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -192,5 +193,40 @@ func TestQueryRunnerWarnsWhenScriptLeavesTransactionOpen(t *testing.T) {
 	}
 	if n, ok := rows.Rows[0][0].(int64); !ok || n != 1 {
 		t.Fatalf("expected exactly the committed row, got %v", rows.Rows[0][0])
+	}
+}
+
+func TestQueryRunnerRollBackLeavesDataUnchanged(t *testing.T) {
+	env := startTestPostgres(t, "create table items (id int)", "insert into items values (1), (2), (3)")
+	qr := NewQueryRunner(env.Profile, NewSessionManager(env.Profile))
+
+	// What Explain Analyze of a write sends: the DELETE really runs, then is undone.
+	req := scriptRequest(env, "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)\ndelete from items where id <= 2", false)
+	req.Mode = domain.RunStatement
+	req.RollBack = true
+	explained := runScript(t, qr, req)
+	if explained.Status != domain.JobSucceeded {
+		t.Fatalf("expected succeeded job, got %+v", explained)
+	}
+	requireContains(t, explained.Notice, "rolled back")
+	rows, err := qr.GetRows(context.Background(), domain.GetRowsRequest{JobID: explained.JobID, Count: 1})
+	if err != nil || len(rows.Rows) != 1 {
+		t.Fatalf("GetRows: %+v (err %v)", rows, err)
+	}
+	plan, _ := rows.Rows[0][0].(string)
+	if plan == "" {
+		encoded, _ := json.Marshal(rows.Rows[0][0])
+		plan = string(encoded)
+	}
+	requireContains(t, plan, "ModifyTable")
+	requireContains(t, plan, "Actual Rows")
+
+	check := runScript(t, qr, scriptRequest(env, "select count(*) as n from items", false))
+	counted, err := qr.GetRows(context.Background(), domain.GetRowsRequest{JobID: check.JobID, Count: 1})
+	if err != nil || len(counted.Rows) != 1 {
+		t.Fatalf("GetRows: %+v (err %v)", counted, err)
+	}
+	if n, ok := counted.Rows[0][0].(int64); !ok || n != 3 {
+		t.Fatalf("expected all 3 rows still there, got %v", counted.Rows[0][0])
 	}
 }

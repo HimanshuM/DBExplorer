@@ -21,6 +21,7 @@ import {
   PanelLeft,
   Copy,
   FileCode2,
+  ListTree,
   Lock,
   LockOpen,
   PanelTop,
@@ -41,6 +42,8 @@ import {
 import type { editor, IRange, languages } from 'monaco-editor';
 import { KeyCode, KeyMod } from 'monaco-editor';
 import { sqlTemplate, type SQLTemplateKind } from './sqlTemplates';
+import { explainPlanFromResult, explainSQL } from './explainPlan';
+import { PlanView } from './planView';
 import {
   CancelJob,
   CheckRun,
@@ -113,7 +116,7 @@ import { formatError, jobStatusError, quoteIdentifier, sqlName } from './format'
 import { ObjectInfoWorkspace, objectKindLabel, type ObjectLinkTarget } from './objectInfo';
 import { createEditorTab, tabDisplayTitle, tabTooltip, terminalStatuses } from './queryTabs';
 import { ResultTable, resultLabel } from './resultTable';
-import { getSQLExecutionTarget, getSQLStatementAtCursor, statementInsertPoint } from './sqlSelection';
+import { getSQLExecutionTarget, getSQLStatementAtCursor, splitSQLStatements, statementInsertPoint } from './sqlSelection';
 import { StatusBar, collectJobStatusItems, type StatusBarConnection } from './statusBar';
 import { ConnectionDropdown, DatabaseDropdown } from './connectionDropdown';
 import { EnvironmentBadge, environmentLabel, isReadOnlyRun, profileEnvironment } from './environment';
@@ -440,6 +443,7 @@ export default function App() {
   const handleRunRef = useRef<() => void>(() => { });
   const handleRunInNewResultTabRef = useRef<() => void>(() => { });
   const handleRunScriptRef = useRef<() => void>(() => { });
+  const handleExplainRef = useRef<(kind: 'plan' | 'analyze') => void>(() => { });
 
   const activeTab = useMemo(
     () => tabs.find((tab) => tab.id === activeTabID) ?? tabs[0],
@@ -581,6 +585,11 @@ export default function App() {
   const visibleRows = visibleStatements
     ? visibleStatements[Math.min(visibleResult.activeStatement ?? 0, visibleStatements.length - 1)].rows
     : visibleResult.rows;
+  // An EXPLAIN (FORMAT JSON) result, from Ctrl+E or typed by hand, shows as a plan.
+  const visiblePlan = useMemo(
+    () => (visibleStatements ? null : explainPlanFromResult(visibleResult.schema, visibleResult.rows)),
+    [visibleStatements, visibleResult.schema, visibleResult.rows],
+  );
   const visibleRunning = activeResultTab?.running ?? activeTab?.running ?? false;
   const visibleActiveJobID = activeResultTab?.activeJobID ?? activeTab?.activeJobID ?? '';
   const status = visibleJob?.status ?? 'idle';
@@ -1695,6 +1704,22 @@ export default function App() {
     mountedEditor.addCommand(KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.Enter, () => {
       handleRunScriptRef.current();
     });
+    mountedEditor.addAction({
+      id: 'db-explorer.explain',
+      label: 'Explain',
+      keybindings: [KeyMod.CtrlCmd | KeyCode.KeyE],
+      contextMenuGroupId: '0_run',
+      contextMenuOrder: 1,
+      run: () => handleExplainRef.current('plan'),
+    });
+    mountedEditor.addAction({
+      id: 'db-explorer.explain-analyze',
+      label: 'Explain Analyze (runs the statement)',
+      keybindings: [KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyE],
+      contextMenuGroupId: '0_run',
+      contextMenuOrder: 2,
+      run: () => handleExplainRef.current('analyze'),
+    });
     const formatEditorRange = (
       codeEditor: editor.ICodeEditor,
       range: IRange,
@@ -2266,7 +2291,13 @@ export default function App() {
     }
   }
 
-  async function executeQuery(openInNewResultTab: boolean, wholeScript = false) {
+  /**
+   * Runs the selection or the statement at the cursor (or, with wholeScript, the whole
+   * script). With explain, that one statement is wrapped in EXPLAIN (FORMAT JSON), and
+   * the result shows as a plan. 'analyze' executes the statement, so it is checked and
+   * confirmed like any run of it.
+   */
+  async function executeQuery(openInNewResultTab: boolean, wholeScript = false, explain?: 'plan' | 'analyze') {
     const profile = selectedProfile;
     const tab = activeTab;
     const editorText = editorRef.current?.getModel()?.getValue() ?? tab?.sql ?? '';
@@ -2326,6 +2357,19 @@ export default function App() {
       sql = substituteSQLParams(sql, params, values);
     }
 
+    if (explain) {
+      const statements = splitSQLStatements(sql);
+      if (statements.length !== 1) {
+        updateTab(tab.id, {
+          activeResultTabID: '',
+          error: 'Explain works on one statement at a time. Put the cursor in it, or select just that statement.',
+        });
+        setResultsPaneOpen(true);
+        return;
+      }
+      sql = explainSQL(statements[0].sql, explain);
+    }
+
     const request = domain.RunQueryRequest.createFrom({
       profileId: profile.id,
       database,
@@ -2341,6 +2385,8 @@ export default function App() {
       limit: RESULT_PREVIEW_ROW_LIMIT,
       readOnly: isReadOnlyRun(profileEnvironment(profile), tab.allowWrites),
       continueOnError,
+      // Explain Analyze executes the statement: undo whatever it changed.
+      rollBack: explain === 'analyze',
     });
 
     // Safety check before anything runs: blocked by a read-only tab, needs
@@ -2511,6 +2557,10 @@ export default function App() {
   async function handleRunInNewResultTab() {
     await executeQuery(true);
   }
+
+  handleExplainRef.current = (kind) => {
+    void executeQuery(false, false, kind);
+  };
 
   // "Select first 100 rows" opens a tab and runs it once the editor shows it.
   useEffect(() => {
@@ -3122,6 +3172,8 @@ export default function App() {
         icon: Play,
         run: () => setContinueOnError((current) => !current),
       },
+      { id: 'explain', group: 'Query', label: 'Explain the statement', shortcut: 'Ctrl+E', icon: ListTree, disabledReason: runDisabledReason || undefined, run: () => handleExplainRef.current('plan') },
+      { id: 'explain-analyze', group: 'Query', label: 'Explain Analyze the statement (runs it)', shortcut: 'Ctrl+Shift+E', icon: ListTree, disabledReason: runDisabledReason || undefined, run: () => handleExplainRef.current('analyze') },
       { id: 'run-new-tab', group: 'Query', label: 'Run in a new result tab', shortcut: 'Ctrl+\\', icon: Play, disabledReason: runDisabledReason || undefined, run: () => void handleRunInNewResultTab() },
       { id: 'cancel', group: 'Query', label: 'Cancel the running query', icon: Square, disabledReason: running ? undefined : 'No query is running in this tab.', run: () => void handleCancel() },
       { id: 'new-tab', group: 'Tabs', label: 'New query tab', shortcut: 'Ctrl+T', icon: SquarePen, run: addEditorTab },
@@ -4107,7 +4159,9 @@ export default function App() {
                 </div>
                 <div className="result-summary">
                   <span className="result-label">
-                    {visibleStatements
+                    {visiblePlan
+                      ? 'Query plan'
+                      : visibleStatements
                       ? `${visibleStatements.length} statements${visibleRows ? ` · ${resultLabel(visibleRows, visibleJob, visibleShownRows).replace(/^Results: /, '')}` : ''}`
                       : visibleRows ? resultLabel(visibleRows, visibleJob, visibleShownRows) : 'Results'}
                   </span>
@@ -4127,6 +4181,8 @@ export default function App() {
                   onCopyText={copyResultText}
                   onShownRowCountChange={setVisibleShownRows}
                 />
+              ) : visiblePlan ? (
+                <PlanView key={visibleJob?.jobId} plan={visiblePlan} notice={visibleJob?.notice} onCopyText={copyResultText} />
               ) : visibleResult.schema && visibleResult.rows ? (
                 <ResultTable
                   schema={visibleResult.schema}
