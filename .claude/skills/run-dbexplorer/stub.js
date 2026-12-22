@@ -50,6 +50,12 @@
       TestConnection: () => ({ ok: true, message: 'ok' }),
       TestConnectionProfile: () => ({ ok: true, message: 'ok' }),
     },
+    HistoryAPI: {
+      AddHistory: (entry) => ({ ...entry, id: `h_${Date.now()}` }),
+      ListHistory: () => [],
+      DeleteHistory: () => null,
+      ClearHistory: () => null,
+    },
     ExplorerAPI: {
       ListDatabases: () => [{ name: 'postgres' }],
       ServerInfo: () => ({ version: 'PostgreSQL 16.4', user: 'postgres' }),

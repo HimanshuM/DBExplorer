@@ -283,6 +283,54 @@ export namespace domain {
 	        this.rowCount = source["rowCount"];
 	    }
 	}
+	export class HistoryEntry {
+	    id: string;
+	    profileId: string;
+	    profileName: string;
+	    environment: string;
+	    database: string;
+	    sql: string;
+	    startedAt: number;
+	    durationMs: number;
+	    status: string;
+	    rowCount: number;
+	    error?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new HistoryEntry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.profileId = source["profileId"];
+	        this.profileName = source["profileName"];
+	        this.environment = source["environment"];
+	        this.database = source["database"];
+	        this.sql = source["sql"];
+	        this.startedAt = source["startedAt"];
+	        this.durationMs = source["durationMs"];
+	        this.status = source["status"];
+	        this.rowCount = source["rowCount"];
+	        this.error = source["error"];
+	    }
+	}
+	export class HistoryQuery {
+	    search: string;
+	    profileId: string;
+	    limit: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new HistoryQuery(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.search = source["search"];
+	        this.profileId = source["profileId"];
+	        this.limit = source["limit"];
+	    }
+	}
 	export class JobError {
 	    code: string;
 	    message: string;

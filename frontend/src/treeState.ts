@@ -80,7 +80,7 @@ function profileIDOfNodeID(id: string): string | null {
 
 /** Whether a node's children come from the server (and so must be loaded). */
 export function loadsChildren(node: ExplorerTreeNode) {
-  return node.kind === 'connection' || node.kind === 'database' || node.kind === 'schema';
+  return ['connection', 'database', 'schema', 'table', 'view', 'materialized_view'].includes(node.kind);
 }
 
 /**
@@ -94,21 +94,36 @@ export async function loadExpandedSubtree(
   loadChildren: (node: ExplorerTreeNode) => Promise<ExplorerTreeNode[]>,
 ): Promise<ExplorerTreeNode> {
   const children = await loadChildren(node);
-  const restored = await Promise.all(
+  return { ...node, children: await restoreChildren(children, stored, loadChildren), expanded: true, loaded: true, loading: false, error: '' };
+}
+
+/**
+ * Applies the stored state to already-built children: loads those that were
+ * expanded and load from the server, and descends into those that come with
+ * their children (groups such as "Tables"), whose own children may need loading.
+ */
+async function restoreChildren(
+  children: ExplorerTreeNode[],
+  stored: TreeExpansionState,
+  loadChildren: (node: ExplorerTreeNode) => Promise<ExplorerTreeNode[]>,
+): Promise<ExplorerTreeNode[]> {
+  return Promise.all(
     children.map(async (child) => {
-      const expanded = stored[child.id];
-      if (expanded === undefined) {
-        return child;
+      const expanded = stored[child.id] ?? child.expanded;
+      if (loadsChildren(child)) {
+        if (!expanded) {
+          return { ...child, expanded: false };
+        }
+        try {
+          return await loadExpandedSubtree(child, stored, loadChildren);
+        } catch (err) {
+          return { ...child, expanded: false, error: err instanceof Error ? err.message : String(err) };
+        }
       }
-      if (!expanded || !loadsChildren(child)) {
-        return { ...child, expanded };
+      if (child.children.length > 0) {
+        return { ...child, expanded, children: await restoreChildren(child.children, stored, loadChildren) };
       }
-      try {
-        return await loadExpandedSubtree(child, stored, loadChildren);
-      } catch (err) {
-        return { ...child, error: err instanceof Error ? err.message : String(err) };
-      }
+      return { ...child, expanded };
     }),
   );
-  return { ...node, children: restored, expanded: true, loaded: true, loading: false, error: '' };
 }

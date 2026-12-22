@@ -93,7 +93,12 @@ export type ExplorerTreeNodeKind =
   | 'materialized_view'
   | 'sequence'
   | 'function'
-  | 'type';
+  | 'type'
+  // Inside a table or view:
+  | 'column'
+  | 'index'
+  | 'foreign_key'
+  | 'reference';
 
 export type ExplorerTreeNode = {
   id: string;
@@ -106,6 +111,14 @@ export type ExplorerTreeNode = {
   database?: string;
   schema?: string;
   objectName?: string;
+  /** Columns: the key the column is part of, shown as its icon. */
+  marker?: 'primary' | 'foreign';
+  /** Groups under a table: the table node, which is what refreshes them. */
+  parentID?: string;
+  /** Foreign keys and references: the table at the other end. */
+  target?: { schema: string; name: string };
+  /** Indexes, foreign keys and references: their SQL definition. */
+  definition?: string;
   expanded: boolean;
   loaded: boolean;
   loading: boolean;

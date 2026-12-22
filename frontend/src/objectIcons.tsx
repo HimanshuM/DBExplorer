@@ -1,11 +1,16 @@
 import {
+  ArrowLeftToLine,
   Braces,
+  Columns3,
   Database,
   Eye,
   FileCode2,
   Folder,
   Hash,
+  KeyRound,
   Layers,
+  Link2,
+  ListTree,
   Plug,
   Sigma,
   Table2,
@@ -39,9 +44,28 @@ export function iconForExplorerKind(kind: ExplorerTreeNodeKind): LucideIcon {
       return Sigma;
     case 'type':
       return Tags;
+    case 'column':
+      return Columns3;
+    case 'index':
+      return ListTree;
+    case 'foreign_key':
+      return Link2;
+    case 'reference':
+      return ArrowLeftToLine;
     default:
       return FileCode2;
   }
+}
+
+/** A column's icon: a key for primary-key columns, a link for foreign-key ones. */
+export function iconForColumnMarker(marker: 'primary' | 'foreign' | undefined): LucideIcon {
+  if (marker === 'primary') {
+    return KeyRound;
+  }
+  if (marker === 'foreign') {
+    return Link2;
+  }
+  return Columns3;
 }
 
 export function iconForObjectTabKind(kind: string): LucideIcon {

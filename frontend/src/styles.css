@@ -182,6 +182,200 @@ button svg {
   grid-template-columns: minmax(0, 1fr);
 }
 
+.app-body.history-open {
+  grid-template-columns: var(--explorer-pane-width, 280px) 6px minmax(0, 1fr) var(--history-pane-width, 330px);
+}
+
+.app-body.explorer-collapsed.history-open {
+  grid-template-columns: minmax(0, 1fr) var(--history-pane-width, 330px);
+}
+
+/* Query history (right pane) */
+.history-pane {
+  display: grid;
+  grid-template-rows: 42px auto minmax(0, 1fr);
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid #272d37;
+  background: #151a21;
+}
+
+.history-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+
+.history-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #222832;
+}
+
+.history-search {
+  margin-bottom: 0;
+}
+
+.history-scope {
+  display: flex;
+  gap: 4px;
+  margin: 0 8px;
+}
+
+.history-scope button {
+  min-width: 0;
+  height: 24px;
+  padding: 0 9px;
+  overflow: hidden;
+  border-color: #2a313c;
+  border-radius: 999px;
+  background: transparent;
+  color: #8b96a8;
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-scope button.active {
+  border-color: #4c6bd1;
+  background: #1f2a40;
+  color: #dbe4f5;
+}
+
+.history-list {
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+
+.history-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 9px 10px 9px 12px;
+  border-bottom: 1px solid #1f252e;
+  cursor: default;
+}
+
+.history-entry:hover {
+  background: #1a212b;
+}
+
+.history-entry:focus {
+  outline: none;
+}
+
+.history-entry:focus-visible {
+  box-shadow: inset 0 0 0 1px #4c6bd1;
+}
+
+.history-entry-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+  color: #7d889a;
+  font-size: 11.5px;
+}
+
+.history-status {
+  width: 7px;
+  height: 7px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #4cc38a;
+}
+
+.history-status.failed {
+  background: #e06c75;
+}
+
+.history-status.canceled {
+  background: #8b96a8;
+}
+
+.history-status-label {
+  text-transform: capitalize;
+}
+
+.history-status-label.failed {
+  color: #f09aa0;
+}
+
+.history-entry-actions {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: auto;
+  visibility: hidden;
+}
+
+.history-entry:hover .history-entry-actions,
+.history-entry:focus-within .history-entry-actions {
+  visibility: visible;
+}
+
+.history-entry-actions button {
+  width: 22px;
+  min-width: 22px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #8b96a8;
+}
+
+.history-entry-actions button:hover {
+  background: #2a3341;
+  color: #eef2f8;
+}
+
+.history-sql {
+  display: -webkit-box;
+  max-height: 4.2em;
+  margin: 0;
+  overflow: hidden;
+  color: #d7dde8;
+  font-family: 'JetBrains Mono', Menlo, Consolas, monospace;
+  font-size: 11.5px;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  word-break: break-word;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.history-error {
+  overflow: hidden;
+  color: #f09aa0;
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-entry-source {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  color: #8b96a8;
+  font-size: 11.5px;
+}
+
+.history-entry-source > span:not(.env-badge) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-database::before {
+  margin-right: 6px;
+  color: #4a5464;
+  content: '·';
+}
+
 .explorer-pane {
   display: grid;
   grid-template-rows: 42px auto minmax(0, 1fr);
@@ -1026,6 +1220,27 @@ button svg {
 
 .explorer-icon.type {
   color: #d9a5f5;
+}
+
+.explorer-icon.column,
+.explorer-icon.index,
+.explorer-icon.reference {
+  color: #7d889a;
+}
+
+.explorer-icon.column.primary {
+  color: #f0c76e;
+}
+
+.explorer-icon.column.foreign,
+.explorer-icon.foreign_key {
+  color: #7fa7ff;
+}
+
+.explorer-detail {
+  margin-left: 6px;
+  color: #6f7b8d;
+  font-size: 11.5px;
 }
 
 .explorer-label {
@@ -2153,8 +2368,21 @@ th:first-child {
 }
 
 @media (max-width: 820px) {
-  .app-body {
+  .app-body,
+  .app-body.history-open,
+  .app-body.explorer-collapsed.history-open {
     grid-template-columns: 1fr;
+  }
+
+  /* No room for a third column: the history floats over the workspace. */
+  .history-pane {
+    position: fixed;
+    top: 42px;
+    right: 0;
+    bottom: 24px;
+    z-index: 40;
+    width: min(330px, 90vw);
+    box-shadow: -12px 0 30px rgb(0 0 0 / 0.4);
   }
 
   .explorer-pane {
@@ -2444,4 +2672,24 @@ th:first-child {
 
 .run-confirmation footer button.danger:hover {
   background: #a3363f;
+}
+
+/* Command palette (reuses the quick-open look) */
+.command-item {
+  cursor: default;
+}
+
+.command-item.disabled strong {
+  color: #6f7b8d;
+}
+
+.command-item.disabled .quick-open-icon {
+  opacity: 0.5;
+}
+
+.command-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  justify-self: end;
 }

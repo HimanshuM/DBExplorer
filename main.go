@@ -28,7 +28,7 @@ var appIcon []byte
 
 func main() {
 	app := NewApp()
-	connectionAPI, queryAPI, explorerAPI, scriptAPI := buildAPIs(app)
+	connectionAPI, queryAPI, explorerAPI, scriptAPI, historyAPI := buildAPIs(app)
 
 	err := wails.Run(&options.App{
 		Title:  "DB Explorer",
@@ -56,6 +56,7 @@ func main() {
 			queryAPI,
 			explorerAPI,
 			scriptAPI,
+			historyAPI,
 		},
 	})
 	if err != nil {
@@ -63,7 +64,7 @@ func main() {
 	}
 }
 
-func buildAPIs(app *App) (*api.ConnectionAPI, *api.QueryAPI, *api.ExplorerAPI, *api.ScriptAPI) {
+func buildAPIs(app *App) (*api.ConnectionAPI, *api.QueryAPI, *api.ExplorerAPI, *api.ScriptAPI, *api.HistoryAPI) {
 	secretStore := secrets.NewKeyringStore(keyringService)
 	registry := driver.NewRegistry()
 	if err := registry.Register(postgres.NewFactory(
@@ -93,12 +94,28 @@ func buildAPIs(app *App) (*api.ConnectionAPI, *api.QueryAPI, *api.ExplorerAPI, *
 		AddListener(explorerService)
 	scriptStore := service.NewScriptStore(scriptWorkspacePath(), scriptDefaultDir())
 
-	return api.NewConnectionAPI(connectionService), api.NewQueryAPI(queryService), api.NewExplorerAPI(explorerService), api.NewScriptAPI(scriptStore, app.context)
+	historyStore, err := service.NewHistoryStore(configFilePath("history.jsonl"), service.DefaultHistoryLimit)
+	if err != nil {
+		log.Printf("query history unavailable, starting empty: %v", err)
+		historyStore, _ = service.NewHistoryStore(filepath.Join(os.TempDir(), "db-explorer-history.jsonl"), service.DefaultHistoryLimit)
+	}
+
+	return api.NewConnectionAPI(connectionService), api.NewQueryAPI(queryService), api.NewExplorerAPI(explorerService), api.NewScriptAPI(scriptStore, app.context), api.NewHistoryAPI(historyStore)
 }
 
 // keyringService is the service name DBExplorer's passwords are stored under
 // in the OS keyring; each entry's key is the connection profile ID.
 const keyringService = "db-explorer"
+
+// configFilePath is where DBExplorer keeps a file of its own in the user's
+// config directory (or the working directory when there is none).
+func configFilePath(name string) string {
+	configDir, err := os.UserConfigDir()
+	if err != nil || configDir == "" {
+		return filepath.Join(".", name)
+	}
+	return filepath.Join(configDir, "db-explorer", name)
+}
 
 func profileStorePath() string {
 	configDir, err := os.UserConfigDir()

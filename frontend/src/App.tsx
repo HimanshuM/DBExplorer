@@ -10,7 +10,13 @@ import {
 import Editor, { type BeforeMount, type OnMount } from '@monaco-editor/react';
 import {
   ChevronsDownUp,
+  ChevronsLeft,
+  ChevronsRight,
+  Database,
+  History as HistoryIcon,
   LoaderCircle,
+  PanelBottom,
+  PanelLeft,
   Copy,
   FileCode2,
   Lock,
@@ -60,6 +66,9 @@ import {
   SaveScript,
   SaveWorkspace,
 } from '../wailsjs/go/api/ScriptAPI';
+import { AddHistory, ClearHistory, DeleteHistory, ListHistory } from '../wailsjs/go/api/HistoryAPI';
+import { HistoryPanel, type HistoryScope } from './historyPanel';
+import { CommandPalette, type Command } from './commandPalette';
 import { domain } from '../wailsjs/go/models';
 import {
   EventsOn,
@@ -87,7 +96,9 @@ import {
   groupExplorerObjects,
   isDataExplorerObject,
   isInspectableExplorerObject,
+  isLeafPart,
   objectInfoTabID,
+  tablePartNodes,
   updateExplorerNodeList,
 } from './explorerTree';
 import { formatError, jobStatusError, quoteIdentifier, sqlName } from './format';
@@ -152,6 +163,8 @@ const MIN_RESULTS_PANE_HEIGHT = 140;
 const MIN_EDITOR_HEIGHT = 180;
 const RESIZE_KEYBOARD_STEP = 16;
 const PANE_SIZE_STORAGE_KEY = 'db-explorer:pane-sizes:v1';
+const HISTORY_OPEN_STORAGE_KEY = 'db-explorer:history-open:v1';
+const HISTORY_PAGE_SIZE = 300;
 
 /** The message of a failed script save shown on a query tab, or ''. */
 function tabSaveError(tab: EditorTab) {
@@ -279,6 +292,16 @@ export default function App() {
   const pendingRunTabIDRef = useRef('');
   const treeExpansionRef = useRef<TreeExpansionState>(readTreeExpansion());
   const treeRestoreStartedRef = useRef(false);
+  /**
+   * Which query tab (and result tab) each job belongs to, set the moment
+   * RunQuery returns. The tab's own activeJobID only reaches tabsRef after the
+   * next render, and a fast job's events can arrive before that.
+   */
+  const jobOwnersRef = useRef<Map<string, { tabID: string; resultTabID: string }>>(new Map());
+  /** Completion events that arrived before RunQuery returned the job's ID to its tab. */
+  const earlyCompletedJobsRef = useRef<Map<string, domain.JobSummary>>(new Map());
+  /** Query runs waiting to be recorded in the history, by job ID: what was run, and how it ended. */
+  const pendingHistoryRef = useRef<Map<string, { run?: Omit<domain.HistoryEntry, 'id' | 'status' | 'durationMs' | 'rowCount' | 'error' | 'startedAt'>; summary?: domain.JobSummary }>>(new Map());
   const quickOpenInputRef = useRef<HTMLInputElement | null>(null);
   const quickOpenListRef = useRef<HTMLDivElement | null>(null);
   const [tabs, setTabs] = useState<EditorTab[]>(() => [createEditorTab(1)]);
@@ -303,6 +326,14 @@ export default function App() {
   /** Bumped to make the toolbar reconnect the active connection. */
   const [connectionRetryCount, setConnectionRetryCount] = useState(0);
   const [serverInfoByProfileID, setServerInfoByProfileID] = useState<Record<string, domain.ServerInfo>>({});
+  const [historyOpen, setHistoryOpen] = useState(() => window.localStorage.getItem(HISTORY_OPEN_STORAGE_KEY) === '1');
+  const [historyEntries, setHistoryEntries] = useState<domain.HistoryEntry[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyError, setHistoryError] = useState('');
+  const [historySearch, setHistorySearch] = useState('');
+  const [historyScope, setHistoryScope] = useState<HistoryScope>('all');
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const [commandPaletteOpen, setCommandPaletteOpen] = useState(false);
   const [toast, setToast] = useState<ToastState>(null);
   const [runConfirmation, setRunConfirmation] = useState<RunConfirmationRequest | null>(null);
   const runConfirmationResolveRef = useRef<((confirmed: boolean) => void) | null>(null);
@@ -453,6 +484,7 @@ export default function App() {
   const appBodyClassName = [
     'app-body',
     explorerPaneOpen ? '' : 'explorer-collapsed',
+    historyOpen ? 'history-open' : '',
     activeResizeHandle ? `resizing-${activeResizeHandle}` : '',
   ].filter(Boolean).join(' ');
   // Object tabs show their data themselves; the query results pane belongs to query tabs.
@@ -695,6 +727,15 @@ export default function App() {
 
   useEffect(() => {
     function handleGlobalKeyDown(event: KeyboardEvent) {
+      // Before Monaco, which has its own palette on F1.
+      if (event.key === 'F1' || ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'p')) {
+        event.preventDefault();
+        event.stopPropagation();
+        setObjectQuickOpenOpen(false);
+        setCommandPaletteOpen(true);
+        return;
+      }
+
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'p') {
         event.preventDefault();
         event.stopPropagation();
@@ -1026,6 +1067,35 @@ export default function App() {
     return () => window.clearTimeout(timeout);
   }, [explorerNodes, loadingProfiles, profiles]);
 
+  useEffect(() => {
+    window.localStorage.setItem(HISTORY_OPEN_STORAGE_KEY, historyOpen ? '1' : '0');
+  }, [historyOpen]);
+
+  // The history list: reloaded when shown, searched, rescoped, or after a run.
+  const historyProfileID = historyScope === 'connection' ? activeProfileID : '';
+  useEffect(() => {
+    if (!historyOpen) {
+      return;
+    }
+    let canceled = false;
+    setHistoryLoading(true);
+    const timeout = window.setTimeout(() => {
+      ListHistory(domain.HistoryQuery.createFrom({ search: historySearch, profileId: historyProfileID, limit: HISTORY_PAGE_SIZE }))
+        .then((entries) => {
+          if (!canceled) {
+            setHistoryEntries(entries ?? []);
+            setHistoryError('');
+          }
+        })
+        .catch((err) => !canceled && setHistoryError(formatError(err)))
+        .finally(() => !canceled && setHistoryLoading(false));
+    }, historySearch ? 150 : 0);
+    return () => {
+      canceled = true;
+      window.clearTimeout(timeout);
+    };
+  }, [historyOpen, historySearch, historyProfileID, historyVersion]);
+
   // Server version for the status bar, read once per connection.
   useEffect(() => {
     const profileID = selectedProfile?.id;
@@ -1072,13 +1142,21 @@ export default function App() {
 
   useEffect(() => {
     function findTabByJobID(jobID: string) {
+      const owner = jobOwnersRef.current.get(jobID);
+      if (owner && !owner.resultTabID) {
+        const tab = tabsRef.current.find((candidate) => candidate.id === owner.tabID);
+        // A tab already running a different job ignores a stale event for this one.
+        return tab && (!tab.activeJobID || tab.activeJobID === jobID) ? tab : undefined;
+      }
       return tabsRef.current.find((tab) => tab.activeJobID === jobID || tab.job?.jobId === jobID);
     }
 
     function findResultTabByJobID(jobID: string) {
+      const owner = jobOwnersRef.current.get(jobID);
       for (const tab of tabsRef.current) {
         const resultTab = tab.resultTabs.find(
-          (candidate) => candidate.activeJobID === jobID || candidate.job?.jobId === jobID,
+          (candidate) => (owner?.resultTabID ? candidate.id === owner.resultTabID : false)
+            || candidate.activeJobID === jobID || candidate.job?.jobId === jobID,
         );
         if (resultTab) {
           return { tab, resultTab };
@@ -1127,6 +1205,7 @@ export default function App() {
 
     function applyCompletedJob(rawSummary: unknown) {
       const summary = domain.JobSummary.createFrom(rawSummary);
+      noteHistoryJobEnded(summary);
       const tab = findTabByJobID(summary.jobId);
       if (tab) {
         updateTab(tab.id, {
@@ -1172,6 +1251,12 @@ export default function App() {
         if (summary.status === 'succeeded') {
           void loadFirstObjectDataPage(summary.profileId || objectTab.node.profileID, summary, objectTab.id);
         }
+      }
+      if (!objectTab) {
+        // A fast job can finish before its tab knows the job ID: keep the
+        // summary for executeQuery to pick up.
+        earlyCompletedJobsRef.current.set(summary.jobId, summary);
+        window.setTimeout(() => earlyCompletedJobsRef.current.delete(summary.jobId), 30000);
       }
     }
 
@@ -2191,6 +2276,32 @@ export default function App() {
 
     try {
       const response = await RunQuery(request);
+      jobOwnersRef.current.set(response.jobId, { tabID: tab.id, resultTabID: resultTabID ?? '' });
+      window.setTimeout(() => jobOwnersRef.current.delete(response.jobId), 10 * 60 * 1000);
+      noteHistoryRun(response.jobId, {
+        profileId: profile.id,
+        profileName: profile.name || profile.id,
+        environment: profileEnvironment(profile),
+        database,
+        sql: target.sql,
+      });
+
+      const early = earlyCompletedJobsRef.current.get(response.jobId);
+      if (early) {
+        earlyCompletedJobsRef.current.delete(response.jobId);
+        if (resultTabID) {
+          updateQueryResultTab(tab.id, resultTabID, { activeJobID: '', job: early, running: false });
+          if (early.status === 'succeeded') {
+            void loadFirstResultTabPage(profile.id, early, tab.id, resultTabID);
+          }
+        } else {
+          updateTab(tab.id, { activeJobID: '', job: early, running: false });
+          if (early.status === 'succeeded') {
+            void loadFirstResultPage(profile.id, early, tab.id);
+          }
+        }
+        return;
+      }
 
       const queuedJob = domain.JobSummary.createFrom({
         jobId: response.jobId,
@@ -2295,6 +2406,10 @@ export default function App() {
 
   async function handleExplorerNodeClick(node: ExplorerTreeNode) {
     setSelectedExplorerNodeID(node.id);
+
+    if (isLeafPart(node)) {
+      return; // Columns and keys only select; double-click or Enter inserts.
+    }
 
     if (node.kind === 'connection') {
       updateActiveConnection(node.profileID);
@@ -2533,6 +2648,13 @@ export default function App() {
   }
 
   function refreshExplorerNode(node: ExplorerTreeNode) {
+    if (node.kind === 'group' && node.parentID) {
+      const tableNode = findExplorerNode(explorerNodes, node.parentID);
+      if (tableNode) {
+        void loadExplorerNode(tableNode);
+      }
+      return;
+    }
     if (node.kind === 'group') {
       const schemaNode = findExplorerNode(
         explorerNodes,
@@ -2581,7 +2703,7 @@ export default function App() {
   async function copyToClipboard(text: string) {
     try {
       await navigator.clipboard.writeText(text);
-      showToast(`Copied ${text}`, 'info');
+      showToast(`Copied ${text.length > 60 ? `${text.slice(0, 57)}…` : text}`, 'info');
     } catch (err) {
       showErrorToast(`Could not copy: ${formatError(err)}`);
     }
@@ -2613,6 +2735,36 @@ export default function App() {
         ];
       case 'group':
         return [refresh];
+      case 'column': {
+        const name = node.objectName ?? node.label;
+        const table = node.id.split(':').map(decodeURIComponent)[5] ?? '';
+        return [
+          { label: 'Insert into editor', icon: SquarePen, hint: 'Double-click', onSelect: () => insertIntoEditor(sqlName(name)) },
+          { label: 'Copy name', icon: Copy, onSelect: () => void copyToClipboard(name) },
+          { kind: 'separator' },
+          { label: 'Open table', icon: PanelTop, disabled: !table, onSelect: () => openTableByName(node, node.schema ?? '', table) },
+        ];
+      }
+      case 'index':
+      case 'foreign_key':
+      case 'reference': {
+        const items: ContextMenuItem[] = [];
+        if (node.target) {
+          items.push({
+            label: node.kind === 'foreign_key' ? 'Open referenced table' : 'Open referencing table',
+            icon: PanelTop,
+            hint: 'Double-click',
+            onSelect: () => openTableByName(node, node.target!.schema, node.target!.name),
+          });
+        }
+        items.push({
+          label: 'Copy definition',
+          icon: Copy,
+          disabled: !node.definition,
+          onSelect: () => void copyToClipboard(node.definition ?? ''),
+        });
+        return items;
+      }
       default: {
         const name = node.objectName ?? node.label;
         const qualified = `${sqlName(node.schema ?? 'public')}.${sqlName(name)}`;
@@ -2633,6 +2785,203 @@ export default function App() {
         );
         return items;
       }
+    }
+  }
+
+  function noteHistoryRun(jobID: string, run: NonNullable<ReturnType<typeof pendingHistoryRef.current.get>>['run']) {
+    const pending = pendingHistoryRef.current.get(jobID) ?? {};
+    pendingHistoryRef.current.set(jobID, { ...pending, run });
+    recordHistoryIfReady(jobID);
+  }
+
+  /** Called for every finished job; only query-tab runs (noted by noteHistoryRun) are recorded. */
+  function noteHistoryJobEnded(summary: domain.JobSummary) {
+    if (!terminalStatuses.has(summary.status)) {
+      return;
+    }
+    const pending = pendingHistoryRef.current.get(summary.jobId) ?? {};
+    pendingHistoryRef.current.set(summary.jobId, { ...pending, summary });
+    recordHistoryIfReady(summary.jobId);
+    // A job that isn't a query-tab run (e.g. a table's data) is never claimed: forget it.
+    window.setTimeout(() => {
+      const left = pendingHistoryRef.current.get(summary.jobId);
+      if (left && !left.run) {
+        pendingHistoryRef.current.delete(summary.jobId);
+      }
+    }, 30000);
+  }
+
+  function recordHistoryIfReady(jobID: string) {
+    const pending = pendingHistoryRef.current.get(jobID);
+    if (!pending?.run || !pending.summary) {
+      return;
+    }
+    pendingHistoryRef.current.delete(jobID);
+    const { run, summary } = pending;
+    const last = summary.resultSets?.[summary.resultSets.length - 1];
+    // Writes report rows affected; reads report rows returned.
+    const isWrite = /^(INSERT|UPDATE|DELETE|MERGE|COPY)\b/i.test(last?.commandTag ?? '');
+    const rowCount = !last ? -1 : isWrite ? last.rowsAffected : last.rowCountKnown ? last.rowCount : -1;
+    const startedAt = summary.startedAt || Date.now();
+    AddHistory(domain.HistoryEntry.createFrom({
+      ...run,
+      id: '',
+      startedAt,
+      durationMs: summary.endedAt && summary.startedAt ? Math.max(0, summary.endedAt - summary.startedAt) : 0,
+      status: summary.status,
+      rowCount,
+      error: summary.error?.message ?? '',
+    }))
+      .then(() => setHistoryVersion((version) => version + 1))
+      .catch((err) => console.warn('could not record query history', err));
+  }
+
+  function openHistoryEntry(entry: domain.HistoryEntry) {
+    const profileExists = profiles.some((profile) => profile.id === entry.profileId);
+    openQueryTab(profileExists ? entry.profileId : activeProfileID, profileExists ? entry.database : selectedDatabase, entry.sql);
+  }
+
+  function deleteHistoryEntry(entry: domain.HistoryEntry) {
+    setHistoryEntries((current) => current.filter((candidate) => candidate.id !== entry.id));
+    DeleteHistory(entry.id)
+      .catch((err) => showErrorToast(`Could not delete the history entry: ${formatError(err)}`))
+      .finally(() => setHistoryVersion((version) => version + 1));
+  }
+
+  function clearHistory() {
+    const onlyConnection = historyScope === 'connection' && selectedProfile;
+    setConfirmRequest({
+      title: onlyConnection ? `Clear the history of "${selectedProfile.name || selectedProfile.id}"?` : 'Clear all query history?',
+      message: 'The recorded queries are deleted from this computer. This cannot be undone.',
+      confirmLabel: 'Clear history',
+      danger: true,
+      onConfirm: () => {
+        ClearHistory(onlyConnection ? selectedProfile.id : '')
+          .catch((err) => showErrorToast(`Could not clear the history: ${formatError(err)}`))
+          .finally(() => setHistoryVersion((version) => version + 1));
+      },
+    });
+  }
+
+  function openObjectQuickOpen() {
+    setObjectQuickOpenOpen(true);
+    setObjectQuickOpenQuery('');
+    setObjectQuickOpenActiveIndex(0);
+    setObjectQuickOpenInteractionMode('keyboard');
+  }
+
+  /** Everything the command palette offers, with why a command can't run right now. */
+  function buildCommands(): Command[] {
+    const noQueryTab = activeWorkspaceIsQuery && activeTab ? undefined : 'Open a query tab first.';
+    const running = activeWorkspaceIsQuery && visibleRunning && visibleActiveJobID;
+    const profileName = selectedProfile ? selectedProfile.name || selectedProfile.id : '';
+    const commands: Command[] = [
+      { id: 'run', group: 'Query', label: 'Run query', shortcut: 'Ctrl+Enter', icon: Play, disabledReason: runDisabledReason || undefined, run: () => void handleRun() },
+      { id: 'run-new-tab', group: 'Query', label: 'Run in a new result tab', shortcut: 'Ctrl+\\', icon: Play, disabledReason: runDisabledReason || undefined, run: () => void handleRunInNewResultTab() },
+      { id: 'cancel', group: 'Query', label: 'Cancel the running query', icon: Square, disabledReason: running ? undefined : 'No query is running in this tab.', run: () => void handleCancel() },
+      { id: 'new-tab', group: 'Tabs', label: 'New query tab', shortcut: 'Ctrl+T', icon: SquarePen, run: addEditorTab },
+      {
+        id: 'close-tab', group: 'Tabs', label: 'Close tab', shortcut: 'Ctrl+W', icon: X,
+        disabledReason: tabs.length <= 1 && !activeObjectTab ? 'The last query tab stays open.' : undefined,
+        run: () => (activeObjectTab ? closeObjectTab(activeObjectTab.id) : closeEditorTab(activeTabID)),
+      },
+      { id: 'next-tab', group: 'Tabs', label: 'Next tab', shortcut: 'Ctrl+Tab', icon: ChevronsRight, run: () => cycleWorkspaceTab(1) },
+      { id: 'previous-tab', group: 'Tabs', label: 'Previous tab', shortcut: 'Ctrl+Shift+Tab', icon: ChevronsLeft, run: () => cycleWorkspaceTab(-1) },
+      { id: 'save-as', group: 'Tabs', label: 'Save script as…', icon: Save, disabledReason: noQueryTab, run: handleSaveActiveScriptAs },
+      { id: 'open-object', group: 'Go to', label: 'Open object…', shortcut: 'Ctrl+P', icon: Search, run: openObjectQuickOpen },
+      {
+        id: 'filter-tree', group: 'Go to', label: 'Filter the connection tree', icon: Search,
+        run: () => {
+          setExplorerPaneOpen(true);
+          window.setTimeout(() => document.querySelector<HTMLInputElement>('.explorer-filter input')?.focus(), 0);
+        },
+      },
+      { id: 'toggle-explorer', group: 'View', label: explorerPaneOpen ? 'Hide the connection tree' : 'Show the connection tree', icon: PanelLeft, run: () => setExplorerPaneOpen((open) => !open) },
+      {
+        id: 'toggle-results', group: 'View', label: resultsPaneOpen ? 'Hide the results pane' : 'Show the results pane', icon: PanelBottom,
+        disabledReason: activeObjectTab ? 'The results pane is only in query tabs.' : undefined,
+        run: () => setResultsPaneOpen((open) => !open),
+      },
+      { id: 'toggle-history', group: 'View', label: historyOpen ? 'Hide query history' : 'Show query history', icon: HistoryIcon, run: () => setHistoryOpen((open) => !open) },
+      { id: 'collapse-tree', group: 'View', label: 'Collapse the connection tree', icon: ChevronsDownUp, run: () => setExplorerNodes((current) => collapseExplorerNodes(current)) },
+      { id: 'add-connection', group: 'Connection', label: 'Add connection…', icon: Plus, run: () => handleAddConnection() },
+      {
+        id: 'edit-connection', group: 'Connection', label: profileName ? `Edit connection "${profileName}"…` : 'Edit connection…', icon: Pencil,
+        disabledReason: selectedProfile ? undefined : 'Select a connection first.',
+        run: () => selectedProfile && handleEditProfile(selectedProfile),
+      },
+      {
+        id: 'reconnect', group: 'Connection', label: 'Reconnect', icon: RefreshCw,
+        disabledReason: selectedProfile ? undefined : 'Select a connection first.',
+        run: () => setConnectionRetryCount((count) => count + 1),
+      },
+    ];
+    if (activeWorkspaceIsQuery && activeTab && activeEnvironment === 'prod') {
+      commands.push({
+        id: 'allow-writes', group: 'Query', label: activeTab.allowWrites ? 'Make this Prod tab read-only' : 'Allow writes in this Prod tab', icon: activeTab.allowWrites ? Lock : LockOpen,
+        run: () => updateTab(activeTab.id, { allowWrites: !activeTab.allowWrites }),
+      });
+    }
+    for (const profile of profiles) {
+      if (profile.id === activeProfileID) continue;
+      commands.push({
+        id: `connection-${profile.id}`, group: 'Switch connection', label: profile.name || profile.id, icon: Plug,
+        disabledReason: activeWorkspaceIsQuery ? undefined : 'Open a query tab first.',
+        run: () => updateActiveConnection(profile.id),
+      });
+    }
+    for (const database of databaseOptions) {
+      if (database === selectedDatabase) continue;
+      commands.push({
+        id: `database-${database}`, group: 'Switch database', label: database, icon: Database,
+        disabledReason: activeWorkspaceIsQuery ? undefined : 'Open a query tab first.',
+        run: () => updateActiveDatabase(database),
+      });
+    }
+    return commands;
+  }
+
+  /** Inserts text at the cursor (replacing any selection) of the active query tab. */
+  function insertIntoEditor(text: string) {
+    const codeEditor = editorRef.current;
+    if (!activeWorkspaceIsQuery || !codeEditor) {
+      showToast('Open a query tab to insert into it.', 'info');
+      return;
+    }
+    const selections = codeEditor.getSelections() ?? [];
+    codeEditor.executeEdits(
+      'explorer-insert',
+      selections.map((selection) => ({ range: selection, text, forceMoveMarkers: true })),
+    );
+    codeEditor.focus();
+  }
+
+  /** Opens the tab of a table (or view) by name, on the given node's connection and database. */
+  function openTableByName(from: ExplorerTreeNode, schema: string, name: string) {
+    const node: ExplorerTreeNode = {
+      id: explorerNodeID('object', from.profileID, from.database ?? '', schema, 'table', name),
+      label: name,
+      kind: 'table',
+      profileID: from.profileID,
+      database: from.database,
+      schema,
+      objectName: name,
+      expanded: false,
+      loaded: false,
+      loading: false,
+      children: [],
+    };
+    setSelectedProfileID(from.profileID);
+    openObjectInfoTab(node);
+  }
+
+  function activateExplorerNode(node: ExplorerTreeNode) {
+    if (node.kind === 'column') {
+      insertIntoEditor(sqlName(node.objectName ?? node.label));
+    } else if ((node.kind === 'foreign_key' || node.kind === 'reference') && node.target) {
+      openTableByName(node, node.target.schema, node.target.name);
+    } else if (node.kind === 'index' && node.definition) {
+      void copyToClipboard(node.definition);
     }
   }
 
@@ -2683,6 +3032,11 @@ export default function App() {
     if (node.kind === 'schema') {
       const objects = await ListExplorerSchemaObjects(node.profileID, node.database ?? '', node.schema ?? '');
       return groupExplorerObjects(node, objects);
+    }
+
+    if (node.kind === 'table' || node.kind === 'view' || node.kind === 'materialized_view') {
+      const info = await GetTableInfo(node.profileID, node.database ?? '', node.schema ?? '', node.objectName ?? node.label);
+      return tablePartNodes(node, info);
     }
 
     return [];
@@ -2770,11 +3124,13 @@ export default function App() {
     }
   }
 
+  // Polling restarts only when jobs start or stop, not on every tab change
+  // (autosave changes tabs), which used to keep postponing the first poll.
+  const hasActiveJobs = tabs.some(
+    (tab) => tab.activeJobID || tab.resultTabs.some((resultTab) => resultTab.activeJobID),
+  ) || objectTabs.some((tab) => tab.dataActiveJobID);
   useEffect(() => {
-    const hasRunningQuery = tabs.some(
-      (tab) => tab.activeJobID || tab.resultTabs.some((resultTab) => resultTab.activeJobID),
-    );
-    if (!hasRunningQuery && !objectTabs.some((tab) => tab.dataActiveJobID)) {
+    if (!hasActiveJobs) {
       return;
     }
 
@@ -2791,6 +3147,7 @@ export default function App() {
             }
 
             if (terminalStatuses.has(nextJob.status)) {
+              noteHistoryJobEnded(nextJob);
               updateTab(tab.id, {
                 job: nextJob,
                 running: false,
@@ -2833,6 +3190,7 @@ export default function App() {
             }
 
             if (terminalStatuses.has(nextJob.status)) {
+              noteHistoryJobEnded(nextJob);
               updateQueryResultTab(tab.id, resultTab.id, {
                 job: nextJob,
                 running: false,
@@ -2903,7 +3261,7 @@ export default function App() {
       canceled = true;
       window.clearInterval(interval);
     };
-  }, [tabs, objectTabs]);
+  }, [hasActiveJobs]);
 
   return (
     <main className={`app-shell${activeEnvironment === 'prod' ? ' env-prod' : ''}`}>
@@ -3023,11 +3381,13 @@ export default function App() {
             </button>
             <button
               type="button"
-              aria-label="Right pane unavailable"
-              title="Right pane unavailable"
-              disabled
+              aria-label="Toggle history pane"
+              aria-pressed={historyOpen}
+              title="Toggle query history"
+              className={historyOpen ? 'active' : undefined}
+              onClick={() => setHistoryOpen((current) => !current)}
             >
-              <LayoutPaneIcon pane="right" size={16} strokeWidth={1.8} />
+              <LayoutPaneIcon pane="right" open={historyOpen} size={16} strokeWidth={1.8} />
             </button>
           </div>
           <div className="window-controls">
@@ -3117,6 +3477,7 @@ export default function App() {
                   selectedProfileID={activeProfileID}
                   selectedNodeID={selectedExplorerNodeID}
                   onNodeClick={(node) => void handleExplorerNodeClick(node)}
+                  onNodeActivate={activateExplorerNode}
                   onNodeToggle={(node) => void toggleExplorerNode(node)}
                   onNodeRetry={(node) => refreshExplorerNode(node)}
                   onNodeContextMenu={openExplorerContextMenu}
@@ -3377,7 +3738,26 @@ export default function App() {
             </section>
           )}
         </section>
+        {historyOpen && (
+          <HistoryPanel
+            entries={historyEntries}
+            loading={historyLoading}
+            error={historyError}
+            search={historySearch}
+            scope={historyScope}
+            connectionName={selectedProfile ? selectedProfile.name || selectedProfile.id : ''}
+            onSearchChange={setHistorySearch}
+            onScopeChange={setHistoryScope}
+            onOpen={openHistoryEntry}
+            onInsert={(entry) => insertIntoEditor(entry.sql)}
+            onCopy={(entry) => void copyToClipboard(entry.sql)}
+            onDelete={deleteHistoryEntry}
+            onClear={clearHistory}
+            onClose={() => setHistoryOpen(false)}
+          />
+        )}
       </div>
+      {commandPaletteOpen && <CommandPalette commands={buildCommands()} onClose={() => setCommandPaletteOpen(false)} />}
       {objectQuickOpenOpen && (
         <div className="quick-open-backdrop" onMouseDown={() => setObjectQuickOpenOpen(false)}>
           <section

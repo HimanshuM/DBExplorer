@@ -1,7 +1,7 @@
 import { ChevronDown, ChevronRight, CircleAlert, LoaderCircle, MoreHorizontal } from 'lucide-react';
 import { Fragment, useMemo, useRef, useState, type ReactNode } from 'react';
 import { domain } from '../wailsjs/go/models';
-import { iconForExplorerKind } from './objectIcons';
+import { iconForColumnMarker, iconForExplorerKind } from './objectIcons';
 import { EnvironmentBadge } from './environment';
 import { describeConnectionError } from './connectionErrors';
 import { type ExplorerTreeNode, type ExplorerTreeNodeKind } from './types';
@@ -18,6 +18,7 @@ export function ExplorerTree({
   selectedProfileID,
   selectedNodeID,
   onNodeClick,
+  onNodeActivate,
   onNodeToggle,
   onNodeRetry,
   onNodeContextMenu,
@@ -30,6 +31,8 @@ export function ExplorerTree({
   selectedProfileID: string;
   selectedNodeID: string;
   onNodeClick: (node: ExplorerTreeNode) => void;
+  /** Double-click, or Enter on a node whose click only selects (columns). */
+  onNodeActivate?: (node: ExplorerTreeNode) => void;
   onNodeToggle: (node: ExplorerTreeNode) => void;
   onNodeRetry: (node: ExplorerTreeNode) => void;
   onNodeContextMenu: (node: ExplorerTreeNode, x: number, y: number, returnFocus: HTMLElement | null) => void;
@@ -95,6 +98,12 @@ export function ExplorerTree({
         }
         break;
       case 'Enter':
+        if (onNodeActivate && isLeafPart(node)) {
+          onNodeActivate(node);
+        } else {
+          onNodeClick(node);
+        }
+        break;
       case ' ':
         onNodeClick(node);
         break;
@@ -161,7 +170,11 @@ export function ExplorerTree({
         const active = node.id === selectedNodeID || (node.kind === 'connection' && node.profileID === selectedProfileID);
         const failed = Boolean(node.error);
         const connected = node.kind === 'connection' && node.loaded && !failed;
-        const Icon = failed && node.kind === 'connection' ? CircleAlert : iconForExplorerKind(node.kind);
+        const Icon = failed && node.kind === 'connection'
+          ? CircleAlert
+          : node.kind === 'column'
+            ? iconForColumnMarker(node.marker)
+            : iconForExplorerKind(node.kind);
         const draggable = node.kind === 'connection' && !query;
         const dropTarget = Boolean(draggedProfileID && node.kind === 'folder');
         const dropActive = dropTarget && dropTargetNodeID === node.id;
@@ -185,13 +198,14 @@ export function ExplorerTree({
               aria-selected={active}
               aria-busy={node.loading || undefined}
               className={rowClassName}
-              title={describeNode?.(node)}
+              title={describeNode?.(node) ?? (isLeafPart(node) ? [`${node.label}  ${node.detail ?? ''}`, node.definition].filter(Boolean).join('\n') : undefined)}
               draggable={draggable}
               onFocus={() => setFocusedID(node.id)}
               onClick={() => {
                 setFocusedID(node.id);
                 onNodeClick(node);
               }}
+              onDoubleClick={() => onNodeActivate?.(node)}
               onContextMenu={(event) => {
                 event.preventDefault();
                 setFocusedID(node.id);
@@ -255,10 +269,13 @@ export function ExplorerTree({
                   node.expanded ? <ChevronDown size={13} strokeWidth={2} /> : <ChevronRight size={13} strokeWidth={2} />
                 ) : null}
               </span>
-              <span className={`explorer-icon ${node.kind}${failed ? ' failing' : ''}${connected ? ' connected' : ''}`}>
+              <span className={`explorer-icon ${node.kind}${node.marker ? ` ${node.marker}` : ''}${failed ? ' failing' : ''}${connected ? ' connected' : ''}`}>
                 <Icon size={14} strokeWidth={1.8} />
               </span>
-              <span className="explorer-label">{highlight(node.label, query)}</span>
+              <span className="explorer-label">
+                {highlight(node.label, query)}
+                {isLeafPart(node) && node.detail ? <span className="explorer-detail">{node.detail}</span> : null}
+              </span>
               <span className="explorer-meta">
                 {node.kind === 'group' && <span className="explorer-count">{node.children.length}</span>}
                 {node.kind === 'connection' && node.environment && <EnvironmentBadge environment={node.environment} compact />}
@@ -419,7 +436,8 @@ export function groupExplorerObjects(
       schema: object.schema,
       objectName: object.name,
       expanded: false,
-      loaded: true,
+      // Tables and views list their columns and keys when expanded.
+      loaded: !['table', 'view', 'materialized_view'].includes(object.kind),
       loading: false,
       children: [],
     }));
@@ -439,6 +457,92 @@ export function groupExplorerObjects(
       },
     ];
   });
+}
+
+/**
+ * The groups listed under a table or view: Columns (open), then Indexes,
+ * Foreign keys and References when there are any.
+ */
+export function tablePartNodes(table: ExplorerTreeNode, info: domain.TableInfo): ExplorerTreeNode[] {
+  const base = {
+    profileID: table.profileID,
+    database: table.database,
+    schema: table.schema,
+    loaded: true,
+    loading: false,
+  };
+  const tableName = table.objectName ?? table.label;
+  const id = (...parts: string[]) =>
+    explorerNodeID('table-part', table.profileID, table.database ?? '', table.schema ?? '', table.kind, tableName, ...parts);
+  const foreignKeyColumns = new Set((info.foreignKeys ?? []).flatMap((key) => key.columns ?? []));
+  const list = (items: string[] | undefined) => (items ?? []).join(', ');
+  const target = (schema: string, name: string, columns: string[] | undefined) =>
+    `${schema && schema !== table.schema ? `${schema}.` : ''}${name}(${list(columns)})`;
+
+  const group = (kind: string, label: string, expanded: boolean, children: ExplorerTreeNode[]): ExplorerTreeNode => ({
+    ...base,
+    id: id('group', kind),
+    label,
+    kind: 'group',
+    objectName: tableName,
+    parentID: table.id,
+    expanded,
+    children,
+  });
+
+  const columns = (info.columns ?? []).map((column): ExplorerTreeNode => ({
+    ...base,
+    id: id('column', column.name),
+    label: column.name,
+    kind: 'column',
+    objectName: column.name,
+    detail: `${column.dataType}${column.nullable ? '' : ' not null'}`,
+    marker: column.primaryKey ? 'primary' : foreignKeyColumns.has(column.name) ? 'foreign' : undefined,
+    expanded: false,
+    children: [],
+  }));
+  const indexes = (info.indexes ?? []).map((index): ExplorerTreeNode => ({
+    ...base,
+    id: id('index', index.name),
+    label: index.name,
+    kind: 'index',
+    objectName: index.name,
+    detail: `${index.primary ? 'primary ' : index.unique ? 'unique ' : ''}(${index.hasExpression ? 'expression' : list(index.columns)})`,
+    definition: index.definition,
+    expanded: false,
+    children: [],
+  }));
+  const foreignKeys = (info.foreignKeys ?? []).map((key): ExplorerTreeNode => ({
+    ...base,
+    id: id('foreign-key', key.name),
+    label: key.name,
+    kind: 'foreign_key',
+    objectName: key.name,
+    detail: `(${list(key.columns)}) → ${target(key.referencedSchema, key.referencedTable, key.referencedColumns)}`,
+    target: { schema: key.referencedSchema || (table.schema ?? ''), name: key.referencedTable },
+    definition: key.definition,
+    expanded: false,
+    children: [],
+  }));
+  const references = (info.referencedBy ?? []).map((reference): ExplorerTreeNode => ({
+    ...base,
+    id: id('reference', reference.schema, reference.table, reference.name),
+    label: `${reference.schema && reference.schema !== table.schema ? `${reference.schema}.` : ''}${reference.table}`,
+    kind: 'reference',
+    objectName: reference.name,
+    detail: `(${list(reference.columns)}) → (${list(reference.referencedColumns)})`,
+    target: { schema: reference.schema || (table.schema ?? ''), name: reference.table },
+    definition: reference.definition,
+    expanded: false,
+    children: [],
+  }));
+
+  return [
+    group('columns', 'Columns', true, columns),
+    ...(indexes.length > 0 ? [group('indexes', 'Indexes', false, indexes)] : []),
+    ...(foreignKeys.length > 0 ? [group('foreign-keys', 'Foreign keys', false, foreignKeys)] : []),
+    ...(references.length > 0 ? [group('references', 'References', false, references)] : []),
+  ];
 }
 
 export function isDataExplorerObject(node: ExplorerTreeNode) {
@@ -465,5 +569,10 @@ export function objectInfoTabID(node: ExplorerTreeNode) {
 }
 
 function canExpandExplorerNode(node: ExplorerTreeNode) {
-  return ['folder', 'connection', 'database', 'schema', 'group'].includes(node.kind);
+  return ['folder', 'connection', 'database', 'schema', 'group', 'table', 'view', 'materialized_view'].includes(node.kind);
+}
+
+/** The parts listed inside a table: columns, indexes and keys. */
+export function isLeafPart(node: ExplorerTreeNode) {
+  return node.kind === 'column' || node.kind === 'index' || node.kind === 'foreign_key' || node.kind === 'reference';
 }
