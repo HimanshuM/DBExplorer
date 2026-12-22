@@ -6,6 +6,7 @@ import (
 
 	"dbx/internal/domain"
 	"dbx/internal/driver"
+	"dbx/internal/sqlsafety"
 )
 
 type QueryService struct {
@@ -41,6 +42,10 @@ func (s *QueryService) RunQuery(ctx context.Context, req domain.RunQueryRequest)
 	if err != nil {
 		return domain.RunQueryResponse{}, err
 	}
+
+	// The runner runs these one by one: the same split the safety check uses,
+	// so what was checked is what runs.
+	req.Statements = statementRanges(req.SQL)
 
 	handle, err := conn.QueryRunner().RunQuery(ctx, req)
 	if err != nil {
@@ -126,4 +131,13 @@ func (s *QueryService) DisposeJob(ctx context.Context, profileID domain.ConnProf
 		return err
 	}
 	return conn.QueryRunner().DisposeJob(ctx, jobID)
+}
+
+func statementRanges(sql string) []domain.StatementRange {
+	texts := sqlsafety.Statements(sql)
+	ranges := make([]domain.StatementRange, 0, len(texts))
+	for _, text := range texts {
+		ranges = append(ranges, domain.StatementRange{Text: text})
+	}
+	return ranges
 }

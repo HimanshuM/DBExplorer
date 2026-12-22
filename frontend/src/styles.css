@@ -1822,6 +1822,152 @@ kbd {
   height: calc(100% - 42px);
 }
 
+/* A run of several statements: a tab per statement above its result */
+.results-region .statement-results {
+  display: flex;
+  flex-direction: column;
+  height: calc(100% - 42px);
+  min-height: 0;
+}
+
+/* The strip (and a note) keep their height; the result fills the rest. */
+.statement-results > * {
+  flex: 0 0 auto;
+}
+
+.results-region .statement-results > :last-child {
+  flex: 1 1 auto;
+  height: auto;
+  min-height: 0;
+}
+
+.statement-strip {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 0 10px 0 6px;
+  border-bottom: 1px solid #272d37;
+  background: #131820;
+}
+
+.statement-tabs {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 2px;
+  min-width: 0;
+  padding: 4px 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+.statement-tab {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  max-width: 220px;
+  padding: 0 9px 0 4px;
+  border-color: transparent;
+  background: transparent;
+  color: #9ba6b8;
+  font-size: 12px;
+}
+
+.statement-tab > span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.statement-tab:hover {
+  background: #1c232d;
+  color: #d7dde8;
+}
+
+.statement-tab.active {
+  border-color: #3a4a6e;
+  background: #202b43;
+  color: #e6ebf3;
+}
+
+.statement-tab.failed {
+  color: #f09aa0;
+}
+
+.statement-number {
+  min-width: 18px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: #222a36;
+  color: #8b96a8;
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+
+.statement-tab.active .statement-number {
+  background: #2f3e63;
+  color: #d7dde8;
+}
+
+.statement-continue {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 6px;
+  color: #8b96a8;
+  font-size: 12px;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+}
+
+.statement-continue input {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  accent-color: #5e7ce2;
+}
+
+.statement-note {
+  padding: 6px 12px;
+  border-bottom: 1px solid #272d37;
+  background: #2a2416;
+  color: #f0c76e;
+  font-size: 12px;
+}
+
+.statement-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+}
+
+.statement-body .message {
+  margin: 0;
+}
+
+.statement-results .statement-sql {
+  max-width: min(760px, 100%);
+  max-height: 140px;
+  margin: 0;
+  font-family: "JetBrains Mono", Menlo, Consolas, monospace;
+}
+
+.statement-done-sql {
+  align-self: center;
+  color: #8b96a8;
+}
+
+.statement-results > .result-placeholder {
+  padding: 0 16px;
+}
+
 .value-panel {
   display: grid;
   grid-template-rows: 42px minmax(0, 1fr);

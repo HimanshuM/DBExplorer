@@ -190,10 +190,10 @@ func TestGetJobAndSchemaErrorsAndCopies(t *testing.T) {
 	}
 
 	job := &Job{
-		id:     "job_1",
-		status: domain.JobSucceeded,
-		schema: domain.ResultSchema{Columns: []domain.ColumnDef{{Name: "one"}}},
-		done:   make(chan struct{}),
+		id:      "job_1",
+		status:  domain.JobSucceeded,
+		results: []jobResult{{schema: domain.ResultSchema{Columns: []domain.ColumnDef{{Name: "one"}}}}},
+		done:    make(chan struct{}),
 	}
 	qr.registry.Put(job)
 
@@ -204,7 +204,7 @@ func TestGetJobAndSchemaErrorsAndCopies(t *testing.T) {
 	schema.Columns[0].Name = "mutated"
 
 	job.mu.RLock()
-	originalName := job.schema.Columns[0].Name
+	originalName := job.results[0].schema.Columns[0].Name
 	job.mu.RUnlock()
 	if originalName != "one" {
 		t.Fatalf("expected stored schema to remain unchanged, got %q", originalName)
@@ -220,9 +220,9 @@ func TestGetRowsReportsUnknownCountWhileJobRunning(t *testing.T) {
 	job := &Job{
 		id:     domain.JobID("job_3"),
 		status: domain.JobRunning,
-		rows: [][]any{
+		results: []jobResult{{rows: [][]any{
 			{1, "a"},
-		},
+		}}},
 		done: make(chan struct{}),
 	}
 	qr.registry.Put(job)
@@ -253,11 +253,11 @@ func TestGetRowsAppliesPagingAndCopiesRowsForTerminalJobs(t *testing.T) {
 	job := &Job{
 		id:     "job_4",
 		status: domain.JobSucceeded,
-		rows: [][]any{
+		results: []jobResult{{rows: [][]any{
 			{1, originalBytes},
 			{2, "b"},
 			{3, "c"},
-		},
+		}}},
 		done: make(chan struct{}),
 	}
 	qr.registry.Put(job)
@@ -281,8 +281,8 @@ func TestGetRowsAppliesPagingAndCopiesRowsForTerminalJobs(t *testing.T) {
 	resp.Rows[0][0] = 99
 	resp.Rows[0][1].([]byte)[0] = 99
 	job.mu.RLock()
-	original := job.rows[0][0]
-	originalByte := job.rows[0][1].([]byte)[0]
+	original := job.results[0].rows[0][0]
+	originalByte := job.results[0].rows[0][1].([]byte)[0]
 	job.mu.RUnlock()
 	if original != 1 {
 		t.Fatalf("expected stored rows to remain unchanged, got %v", original)
@@ -297,10 +297,10 @@ func TestGetRowsReportsUnknownCountForLimitedTerminalJobs(t *testing.T) {
 	job := &Job{
 		id:     "job_limited",
 		status: domain.JobSucceeded,
-		rows: [][]any{
+		results: []jobResult{{rows: [][]any{
 			{1},
 			{2},
-		},
+		}}},
 		resultSets: []domain.ResultSetSummary{{
 			ResultSetID:   resultSetIDDefault,
 			RowCountKnown: false,
@@ -458,8 +458,7 @@ func TestJobSnapshotAndHelpers(t *testing.T) {
 		profileID: "profile_1",
 		database:  "postgres",
 		status:    domain.JobSucceeded,
-		rows:      [][]any{{1}, {2}},
-		schema:    domain.ResultSchema{Columns: []domain.ColumnDef{{Name: "one"}}},
+		results:   []jobResult{{rows: [][]any{{1}, {2}}, schema: domain.ResultSchema{Columns: []domain.ColumnDef{{Name: "one"}}}}},
 		resultSets: []domain.ResultSetSummary{{
 			ResultSetID:    resultSetIDDefault,
 			StatementIndex: 0,
@@ -609,11 +608,11 @@ func TestGetRowsDuringDispose(t *testing.T) {
 	job := &Job{
 		id:     "job_rows_during_dispose",
 		status: domain.JobSucceeded,
-		rows: [][]any{
+		results: []jobResult{{rows: [][]any{
 			{1, "a"},
 			{2, "b"},
 			{3, "c"},
-		},
+		}}},
 		done: make(chan struct{}),
 	}
 	qr.registry.Put(job)

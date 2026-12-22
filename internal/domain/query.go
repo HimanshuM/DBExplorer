@@ -22,6 +22,8 @@ type RunQueryRequest struct {
 	Mode       RunMode          `json:"mode"`
 	Limit      *int             `json:"limit"`
 	ReadOnly   bool             `json:"readOnly"`
+	// With several statements, run the rest after one fails instead of stopping.
+	ContinueOnError bool `json:"continueOnError"`
 }
 
 type RunQueryResponse struct {
@@ -52,6 +54,10 @@ type ResultSetSummary struct {
 	RowsAffected   int64       `json:"rowsAffected"`
 	RowCountKnown  bool        `json:"rowCountKnown"`
 	RowCount       int64       `json:"rowCount"`
+	// The statement's text, when the run had several statements.
+	Statement string `json:"statement,omitempty"`
+	// Why this statement failed, when the run had several statements.
+	Error *JobError `json:"error,omitempty"`
 }
 
 type JobSummary struct {
@@ -63,6 +69,9 @@ type JobSummary struct {
 	EndedAt    int64              `json:"endedAt"`
 	Error      *JobError          `json:"error"`
 	ResultSets []ResultSetSummary `json:"resultSets"`
+	// Something the user should know about how the run ended, e.g. that it
+	// left a transaction open, which was rolled back.
+	Notice string `json:"notice,omitempty"`
 }
 
 type GetResultSchemaRequest struct {

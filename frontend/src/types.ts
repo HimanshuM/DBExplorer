@@ -4,6 +4,18 @@ import { type Environment } from './environment';
 export type ResultState = {
   schema: domain.ResultSchema | null;
   rows: domain.GetRowsResponse | null;
+  /** One entry per statement, when the run had several; schema and rows are then unused. */
+  statements?: StatementResult[];
+  /** Index into statements of the one shown. */
+  activeStatement?: number;
+};
+
+export type StatementResult = {
+  summary: domain.ResultSetSummary;
+  schema: domain.ResultSchema | null;
+  rows: domain.GetRowsResponse | null;
+  /** The statement's own error, or a failure to load its rows. */
+  error: string;
 };
 
 export type QueryResultTab = {
@@ -21,7 +33,7 @@ export type QueryResultTab = {
 
 export type SQLExecutionTarget = {
   sql: string;
-  mode: 'selection' | 'statement';
+  mode: 'selection' | 'statement' | 'script';
   startOffset: number;
   endOffset: number;
   cursorEndOffset?: number;

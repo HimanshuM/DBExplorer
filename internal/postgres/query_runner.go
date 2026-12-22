@@ -70,16 +70,23 @@ type Job struct {
 	startedAt       int64
 	endedAt         int64
 	jobErr          *domain.JobError
+	notice          string
 	cancelRequested bool
 	cancelStarted   bool
 	sessionReleased bool
 	disposed        bool
 
-	schema     domain.ResultSchema
-	rows       [][]any
+	// One entry per statement run, parallel to resultSets.
+	results    []jobResult
 	resultSets []domain.ResultSetSummary
 
 	done chan struct{}
+}
+
+// jobResult holds what one statement returned.
+type jobResult struct {
+	schema domain.ResultSchema
+	rows   [][]any
 }
 
 type jobHandle struct {
@@ -174,8 +181,7 @@ func (qr *QueryRunner) RunQuery(ctx context.Context, req domain.RunQueryRequest)
 		request:    req,
 		status:     domain.JobQueued,
 		createdAt:  now,
-		schema:     domain.ResultSchema{Columns: []domain.ColumnDef{}},
-		rows:       make([][]any, 0),
+		results:    make([]jobResult, 0),
 		resultSets: make([]domain.ResultSetSummary, 0),
 		done:       make(chan struct{}),
 	}
@@ -198,12 +204,24 @@ func (qr *QueryRunner) runJob(ctx context.Context, job *Job, session *sessionHan
 	startedSnapshot := qr.markJobRunning(job)
 	qr.emitter.EmitStarted(ctx, startedSnapshot)
 
+	statements := make([]string, 0, len(job.request.Statements))
+	for _, statement := range job.request.Statements {
+		statements = append(statements, statement.Text)
+	}
+	if len(statements) <= 1 {
+		qr.runSingleStatement(ctx, job, session, startedSnapshot)
+		return
+	}
+	qr.runStatements(ctx, job, session, statements)
+}
+
+// runSingleStatement runs the request's SQL as one query.
+func (qr *QueryRunner) runSingleStatement(ctx context.Context, job *Job, session *sessionHandle, startedSnapshot domain.JobSummary) {
 	schema, rows, resultSummary, runErr := qr.executeSingleResultQuery(ctx, session, job.request.SQL, job.request.Limit)
 	if runErr == nil {
 		job.mu.Lock()
 		if !isTerminal(job.status) {
-			job.schema = schema
-			job.rows = rows
+			job.results = []jobResult{{schema: schema, rows: rows}}
 			job.resultSets = []domain.ResultSetSummary{resultSummary}
 			job.status = domain.JobSucceeded
 			job.startedAt = startedSnapshot.StartedAt
@@ -221,14 +239,121 @@ func (qr *QueryRunner) runJob(ctx context.Context, job *Job, session *sessionHan
 	}
 
 	status, jobErr := qr.classifyExecutionError(job, runErr)
-	terminal := qr.finishWithError(job, status, jobErr)
+	qr.emitTerminal(ctx, qr.finishWithError(job, status, jobErr))
+}
 
+// runStatements runs several statements in order on the job's session, so
+// transactions, SET and temporary tables carry from one to the next. Each
+// statement gets a result set; a failed one carries its error. The run stops
+// at the first failure unless the request says to continue, and always stops
+// when the job is canceled.
+func (qr *QueryRunner) runStatements(ctx context.Context, job *Job, session *sessionHandle, statements []string) {
+	var firstErr *domain.JobError
+	for i, statement := range statements {
+		job.mu.RLock()
+		canceled := job.cancelRequested
+		job.mu.RUnlock()
+		if canceled {
+			qr.noteOpenTransaction(job, session)
+			qr.emitTerminal(ctx, qr.finishWithError(job, domain.JobCanceled, &domain.JobError{
+				Code:    "query_canceled",
+				Message: fmt.Sprintf("Canceled before statement %d of %d.", i+1, len(statements)),
+			}))
+			return
+		}
+
+		schema, rows, summary, err := qr.executeSingleResultQuery(ctx, session, statement, job.request.Limit)
+		summary.ResultSetID = resultSetIDFor(i)
+		summary.StatementIndex = i
+		summary.Statement = statement
+		if err != nil {
+			status, jobErr := qr.classifyExecutionError(job, err)
+			if status == domain.JobCanceled {
+				qr.noteOpenTransaction(job, session)
+				qr.emitTerminal(ctx, qr.finishWithError(job, status, jobErr))
+				return
+			}
+			schema = domain.ResultSchema{Columns: []domain.ColumnDef{}}
+			rows = [][]any{}
+			summary = domain.ResultSetSummary{
+				ResultSetID:    resultSetIDFor(i),
+				StatementIndex: i,
+				Statement:      statement,
+				RowCountKnown:  true,
+				Error:          jobErr,
+			}
+			if firstErr == nil {
+				firstErr = &domain.JobError{Code: jobErr.Code, Message: fmt.Sprintf("Statement %d: %s", i+1, jobErr.Message)}
+			}
+		}
+
+		job.mu.Lock()
+		if isTerminal(job.status) {
+			job.mu.Unlock()
+			return
+		}
+		job.results = append(job.results, jobResult{schema: schema, rows: rows})
+		job.resultSets = append(job.resultSets, summary)
+		snapshot := job.snapshotLocked()
+		job.mu.Unlock()
+		qr.emitter.EmitResultSet(ctx, snapshot, schema)
+
+		if err != nil && !job.request.ContinueOnError {
+			break
+		}
+	}
+
+	qr.noteOpenTransaction(job, session)
+	if firstErr != nil {
+		qr.emitTerminal(ctx, qr.finishWithError(job, domain.JobFailed, firstErr))
+		return
+	}
+	job.mu.Lock()
+	if isTerminal(job.status) {
+		job.mu.Unlock()
+		return
+	}
+	job.status = domain.JobSucceeded
+	job.endedAt = time.Now().UnixMilli()
+	snapshot := job.snapshotLocked()
+	job.mu.Unlock()
+	qr.emitter.EmitCompleted(ctx, snapshot)
+}
+
+// noteOpenTransaction warns when a script ends inside a transaction (a BEGIN
+// without COMMIT, or a failure before it): the job's session closes when the
+// job ends, and Postgres then rolls the transaction back.
+func (qr *QueryRunner) noteOpenTransaction(job *Job, session *sessionHandle) {
+	var notice string
+	switch session.conn.PgConn().TxStatus() {
+	case 'T':
+		notice = "The script ended inside a transaction without COMMIT, so its changes were rolled back."
+	case 'E':
+		notice = "The script's transaction failed, so its changes were rolled back."
+	default:
+		return
+	}
+	job.mu.Lock()
+	job.notice = notice
+	job.mu.Unlock()
+}
+
+func (qr *QueryRunner) emitTerminal(ctx context.Context, terminal domain.JobSummary) {
 	switch terminal.Status {
 	case domain.JobCanceled:
 		qr.emitter.EmitCanceled(ctx, terminal)
 	default:
 		qr.emitter.EmitFailed(ctx, terminal)
 	}
+}
+
+// resultSetIDFor names statement i's result set; the first keeps the ID a
+// single-statement run uses.
+func resultSetIDFor(i int) domain.ResultSetID {
+	if i == 0 {
+		return resultSetIDDefault
+	}
+	return domain.ResultSetID(fmt.Sprintf("rs_%d", i+1))
 }
 
 func (qr *QueryRunner) executeSingleResultQuery(ctx context.Context, session *sessionHandle, sql string, limit *int) (domain.ResultSchema, [][]any, domain.ResultSetSummary, error) {
@@ -449,15 +574,19 @@ func (qr *QueryRunner) GetResultSchema(ctx context.Context, req domain.GetResult
 	if !ok {
 		return domain.ResultSchema{}, fmt.Errorf("job %q not found", req.JobID)
 	}
-	if !isDefaultResultSetID(req.ResultSetID) {
+	job.mu.RLock()
+	defer job.mu.RUnlock()
+	index, ok := job.resultIndexLocked(req.ResultSetID)
+	if !ok {
+		if isDefaultResultSetID(req.ResultSetID) {
+			// The job has not finished its first statement yet.
+			return domain.ResultSchema{Columns: []domain.ColumnDef{}}, nil
+		}
 		return domain.ResultSchema{}, fmt.Errorf("result set %q not found for job %q", req.ResultSetID, req.JobID)
 	}
-
-	job.mu.RLock()
-	schema := domain.ResultSchema{Columns: make([]domain.ColumnDef, len(job.schema.Columns))}
-	copy(schema.Columns, job.schema.Columns)
-	job.mu.RUnlock()
-
+	source := job.results[index].schema
+	schema := domain.ResultSchema{Columns: make([]domain.ColumnDef, len(source.Columns))}
+	copy(schema.Columns, source.Columns)
 	return schema, nil
 }
 
@@ -467,46 +596,47 @@ func (qr *QueryRunner) GetRows(ctx context.Context, req domain.GetRowsRequest) (
 	if !ok {
 		return domain.GetRowsResponse{}, fmt.Errorf("job %q not found", req.JobID)
 	}
-	if !isDefaultResultSetID(req.ResultSetID) {
+
+	job.mu.RLock()
+	defer job.mu.RUnlock()
+	index, ok := job.resultIndexLocked(req.ResultSetID)
+	if !ok {
+		if isDefaultResultSetID(req.ResultSetID) {
+			// The job has not finished its first statement yet.
+			return domain.GetRowsResponse{Start: 0, Rows: [][]any{}, RowCountKnown: false}, nil
+		}
 		return domain.GetRowsResponse{}, fmt.Errorf("result set %q not found for job %q", req.ResultSetID, req.JobID)
 	}
 
-	job.mu.RLock()
-	status := job.status
-	total := len(job.rows)
-	rowCountKnown := true
-	if len(job.resultSets) > 0 {
-		rowCountKnown = job.resultSets[0].RowCountKnown
-	}
-	start := req.Start
-	if start < 0 {
-		start = 0
-	}
-	if start > total {
-		start = total
-	}
-
-	count := req.Count
-	if count < 0 {
-		count = 0
-	}
-
-	end := start + count
-	if end > total {
-		end = total
-	}
-
+	rows := job.results[index].rows
+	total := len(rows)
+	start := min(max(req.Start, 0), total)
+	end := min(start+max(req.Count, 0), total)
 	paged := make([][]any, end-start)
 	for i := start; i < end; i++ {
-		paged[i-start] = cloneRow(job.rows[i])
+		paged[i-start] = cloneRow(rows[i])
 	}
-	job.mu.RUnlock()
-
-	if !isTerminal(status) {
+	if !isTerminal(job.status) {
 		return domain.GetRowsResponse{Start: start, Rows: paged, RowCountKnown: false}, nil
 	}
-
+	rowCountKnown := true
+	if index < len(job.resultSets) {
+		rowCountKnown = job.resultSets[index].RowCountKnown
+	}
 	return domain.GetRowsResponse{Start: start, Rows: paged, RowCountKnown: rowCountKnown, RowCount: int64(total)}, nil
+}
+
+// resultIndexLocked finds a result set by ID; "" or the default ID mean the first.
+func (j *Job) resultIndexLocked(id domain.ResultSetID) (int, bool) {
+	if isDefaultResultSetID(id) {
+		return 0, len(j.results) > 0
+	}
+	for i, summary := range j.resultSets {
+		if summary.ResultSetID == id && i < len(j.results) {
+			return i, true
+		}
+	}
+	return 0, false
 }
 
 func (qr *QueryRunner) DisposeJob(ctx context.Context, jobID domain.JobID) error {
@@ -588,6 +718,7 @@ func (j *Job) snapshotLocked() domain.JobSummary {
 		EndedAt:    j.endedAt,
 		Error:      copiedErr,
 		ResultSets: resultSets,
+		Notice:     j.notice,
 	}
 }
 

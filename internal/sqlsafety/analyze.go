@@ -37,6 +37,17 @@ func Analyze(sql string) []domain.StatementCheck {
 	return checks
 }
 
+// Statements splits sql into its statements, trimmed and without their
+// semicolons, leaving out empty ones and ones that are only comments.
+func Statements(sql string) []string {
+	statements := split(sql)
+	texts := make([]string, 0, len(statements))
+	for _, statement := range statements {
+		texts = append(texts, statement.text)
+	}
+	return texts
+}
+
 func split(sql string) []rawStatement {
 	runes := []rune(sql)
 	var statements []rawStatement

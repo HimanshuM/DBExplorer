@@ -127,7 +127,10 @@ func TestQueryAPIDelegatesToService(t *testing.T) {
 
 	runner := &apiQueryRunner{
 		runQueryFn: func(_ context.Context, req domain.RunQueryRequest) (driver.JobHandle, error) {
-			if !reflect.DeepEqual(req, runReq) {
+			// The service splits the SQL into the statements the runner runs.
+			want := runReq
+			want.Statements = []domain.StatementRange{{Text: "select 1"}}
+			if !reflect.DeepEqual(req, want) {
 				t.Fatalf("unexpected run query request: %+v", req)
 			}
 			return apiJobHandle{id: "job_1", sessionID: "sess_1", backendPID: 77}, nil

@@ -180,6 +180,7 @@ cd frontend && npm run build                # tsc type-check + vite build
   - The confirmation dialog's buttons are `Cancel` and `Run` (`Run on Prod` on Prod); `press Escape` also cancels.
   - Check the database with `docker exec dbexplorer-run-pg psql -U postgres -tAc "..."` to prove a cancelled run changed nothing.
 - **Ctrl+Enter runs only the statement under the cursor** when nothing is selected, so a two-statement script typed on one line runs (and is checked) only the last statement.
+- **Ctrl+Shift+Enter runs the whole script**, one statement after another on one session; the results pane then shows a tab per statement (`.statement-tab`). Clicking the "Continue after errors" box moves focus out of the editor, so refocus it (`document.querySelector('.monaco-editor textarea').focus()`) before pressing a run shortcut.
 - **The stub's `CheckRun` never asks for confirmation.** Stub mode can't show the safety net; use real mode for it.
 - **Monaco's suggestion popup can stay open in screenshots** (e.g. an `INDEX` suggestion after `ORDER BY id`). It's harmless; add `press Escape shot <name>` if it gets in the way.
 

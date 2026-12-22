@@ -73,6 +73,7 @@ import { DeleteSnippet, ListSnippets, SaveSnippet } from '../wailsjs/go/api/Snip
 import { SnippetsPanel, allTags } from './snippetsPanel';
 import { SnippetDialog, snippetDraft, type SnippetDraft } from './snippetDialog';
 import { type SidePaneView } from './sidePaneTabs';
+import { StatementResults, defaultStatementIndex, isMultiStatementJob } from './statementResults';
 import { HistoryPanel, type HistoryScope } from './historyPanel';
 import { CommandPalette, type Command } from './commandPalette';
 import { domain } from '../wailsjs/go/models';
@@ -127,6 +128,9 @@ import {
   type ObjectInfoTab,
   type ProfileFormState,
   type QueryResultTab,
+  type ResultState,
+  type SQLExecutionTarget,
+  type StatementResult,
 } from './types';
 import { appIconURL } from './app/appAssets';
 import { type DatabaseOptionsState, type ToastState, uniqueStrings } from './app/appState';
@@ -174,6 +178,15 @@ const PANE_SIZE_STORAGE_KEY = 'db-explorer:pane-sizes:v1';
 const HISTORY_OPEN_STORAGE_KEY = 'db-explorer:history-open:v1';
 const QUERY_PARAMS_STORAGE_KEY = 'db-explorer:query-params:v1';
 const SIDE_PANE_VIEW_STORAGE_KEY = 'db-explorer:side-pane-view:v1';
+const CONTINUE_ON_ERROR_STORAGE_KEY = 'db-explorer:continue-on-error:v1';
+
+/**
+ * Whether a finished job has results to load: a successful one, or a run of
+ * several statements, whose statements before a failure or cancel still have results.
+ */
+function shouldLoadResults(job: domain.JobSummary) {
+  return job.status === 'succeeded' || isMultiStatementJob(job);
+}
 const HISTORY_PAGE_SIZE = 300;
 
 /** The message of a failed script save shown on a query tab, or ''. */
@@ -366,6 +379,7 @@ export default function App() {
   const [snippetSearch, setSnippetSearch] = useState('');
   const [snippetTag, setSnippetTag] = useState('');
   const [snippetDialog, setSnippetDialog] = useState<SnippetDraft | null>(null);
+  const [continueOnError, setContinueOnError] = useState(() => window.localStorage.getItem(CONTINUE_ON_ERROR_STORAGE_KEY) === '1');
   const [historyLoading, setHistoryLoading] = useState(false);
   const [historyError, setHistoryError] = useState('');
   const [historySearch, setHistorySearch] = useState('');
@@ -408,6 +422,7 @@ export default function App() {
   const [savingScriptID, setSavingScriptID] = useState('');
   const handleRunRef = useRef<() => void>(() => { });
   const handleRunInNewResultTabRef = useRef<() => void>(() => { });
+  const handleRunScriptRef = useRef<() => void>(() => { });
 
   const activeTab = useMemo(
     () => tabs.find((tab) => tab.id === activeTabID) ?? tabs[0],
@@ -539,11 +554,16 @@ export default function App() {
     () => activeTab?.resultTabs.find((resultTab) => resultTab.id === activeTab.activeResultTabID) ?? null,
     [activeTab],
   );
-  const visibleResult = activeResultTab?.result ?? activeTab?.result ?? { schema: null, rows: null };
+  const visibleResult: ResultState = activeResultTab?.result ?? activeTab?.result ?? { schema: null, rows: null };
   const visibleJob = activeResultTab?.job ?? activeTab?.job ?? null;
+  // A multi-statement run shows each statement's error in its own tab.
+  const visibleStatements = visibleResult.statements?.length ? visibleResult.statements : null;
   const visibleError = activeResultTab
-    ? activeResultTab.error || activeResultTab.job?.error?.message || globalError
-    : activeTab?.error || activeTab?.job?.error?.message || globalError;
+    ? activeResultTab.error || (visibleStatements ? '' : activeResultTab.job?.error?.message) || globalError
+    : activeTab?.error || (visibleStatements ? '' : activeTab?.job?.error?.message) || globalError;
+  const visibleRows = visibleStatements
+    ? visibleStatements[Math.min(visibleResult.activeStatement ?? 0, visibleStatements.length - 1)].rows
+    : visibleResult.rows;
   const visibleRunning = activeResultTab?.running ?? activeTab?.running ?? false;
   const visibleActiveJobID = activeResultTab?.activeJobID ?? activeTab?.activeJobID ?? '';
   const status = visibleJob?.status ?? 'idle';
@@ -1115,6 +1135,10 @@ export default function App() {
     window.localStorage.setItem(SIDE_PANE_VIEW_STORAGE_KEY, sidePaneView);
   }, [sidePaneView]);
 
+  useEffect(() => {
+    window.localStorage.setItem(CONTINUE_ON_ERROR_STORAGE_KEY, continueOnError ? '1' : '0');
+  }, [continueOnError]);
+
   // Snippets are few: load them once (the command palette lists them too) and
   // keep the list in step with each save or delete.
   useEffect(() => {
@@ -1270,7 +1294,7 @@ export default function App() {
           activeJobID: '',
         });
 
-        if (summary.status === 'succeeded') {
+        if (shouldLoadResults(summary)) {
           void loadFirstResultPage(summary.profileId || tab.profileID || selectedProfileIDRef.current, summary, tab.id);
         }
         return;
@@ -1284,7 +1308,7 @@ export default function App() {
           activeJobID: '',
         });
 
-        if (summary.status === 'succeeded') {
+        if (shouldLoadResults(summary)) {
           void loadFirstResultTabPage(
             summary.profileId || resultMatch.resultTab.profileID || selectedProfileIDRef.current,
             summary,
@@ -1641,6 +1665,9 @@ export default function App() {
     });
     mountedEditor.addCommand(KeyMod.CtrlCmd | KeyCode.Backslash, () => {
       handleRunInNewResultTabRef.current();
+    });
+    mountedEditor.addCommand(KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.Enter, () => {
+      handleRunScriptRef.current();
     });
     const formatEditorRange = (
       codeEditor: editor.ICodeEditor,
@@ -2213,10 +2240,13 @@ export default function App() {
     }
   }
 
-  async function executeQuery(openInNewResultTab: boolean) {
+  async function executeQuery(openInNewResultTab: boolean, wholeScript = false) {
     const profile = selectedProfile;
     const tab = activeTab;
-    const target = getSQLExecutionTarget(editorRef.current, tab?.sql ?? '');
+    const editorText = editorRef.current?.getModel()?.getValue() ?? tab?.sql ?? '';
+    const target: SQLExecutionTarget = wholeScript
+      ? { sql: editorText.trim(), mode: 'script', startOffset: 0, endOffset: editorText.length }
+      : getSQLExecutionTarget(editorRef.current, tab?.sql ?? '');
 
     if (!profile) {
       if (tab) {
@@ -2284,6 +2314,7 @@ export default function App() {
       mode: target.mode,
       limit: RESULT_PREVIEW_ROW_LIMIT,
       readOnly: isReadOnlyRun(profileEnvironment(profile), tab.allowWrites),
+      continueOnError,
     });
 
     // Safety check before anything runs: blocked by a read-only tab, needs
@@ -2372,12 +2403,12 @@ export default function App() {
         earlyCompletedJobsRef.current.delete(response.jobId);
         if (resultTabID) {
           updateQueryResultTab(tab.id, resultTabID, { activeJobID: '', job: early, running: false });
-          if (early.status === 'succeeded') {
+          if (shouldLoadResults(early)) {
             void loadFirstResultTabPage(profile.id, early, tab.id, resultTabID);
           }
         } else {
           updateTab(tab.id, { activeJobID: '', job: early, running: false });
-          if (early.status === 'succeeded') {
+          if (shouldLoadResults(early)) {
             void loadFirstResultPage(profile.id, early, tab.id);
           }
         }
@@ -2476,6 +2507,12 @@ export default function App() {
 
   handleRunInNewResultTabRef.current = () => {
     void handleRunInNewResultTab();
+  };
+
+  handleRunScriptRef.current = () => {
+    if (!activeTab?.running) {
+      void executeQuery(false, true);
+    }
   };
 
   async function handleCancel() {
@@ -2805,6 +2842,17 @@ export default function App() {
     }
   }
 
+  function selectVisibleStatement(index: number) {
+    if (!activeTab) {
+      return;
+    }
+    if (activeResultTab) {
+      updateQueryResultTab(activeTab.id, activeResultTab.id, (current) => ({ ...current, result: { ...current.result, activeStatement: index } }));
+    } else {
+      updateTab(activeTab.id, (current) => ({ ...current, result: { ...current.result, activeStatement: index } }));
+    }
+  }
+
   async function copyResultText(text: string, summary: string) {
     try {
       await navigator.clipboard.writeText(text);
@@ -3008,6 +3056,13 @@ export default function App() {
     const profileName = selectedProfile ? selectedProfile.name || selectedProfile.id : '';
     const commands: Command[] = [
       { id: 'run', group: 'Query', label: 'Run query', shortcut: 'Ctrl+Enter', icon: Play, disabledReason: runDisabledReason || undefined, run: () => void handleRun() },
+      { id: 'run-script', group: 'Query', label: 'Run the whole script', shortcut: 'Ctrl+Shift+Enter', icon: Play, disabledReason: runDisabledReason || undefined, run: () => handleRunScriptRef.current() },
+      {
+        id: 'continue-on-error', group: 'Query',
+        label: continueOnError ? 'Stop scripts at the first failed statement' : 'Continue scripts after a failed statement',
+        icon: Play,
+        run: () => setContinueOnError((current) => !current),
+      },
       { id: 'run-new-tab', group: 'Query', label: 'Run in a new result tab', shortcut: 'Ctrl+\\', icon: Play, disabledReason: runDisabledReason || undefined, run: () => void handleRunInNewResultTab() },
       { id: 'cancel', group: 'Query', label: 'Cancel the running query', icon: Square, disabledReason: running ? undefined : 'No query is running in this tab.', run: () => void handleCancel() },
       { id: 'new-tab', group: 'Tabs', label: 'New query tab', shortcut: 'Ctrl+T', icon: SquarePen, run: addEditorTab },
@@ -3288,11 +3343,43 @@ export default function App() {
     return [];
   }
 
+  /** Every statement's result set of a multi-statement job, first page of rows each. */
+  async function loadStatementResults(profileID: string, job: domain.JobSummary): Promise<StatementResult[]> {
+    return Promise.all(job.resultSets.map(async (summary) => {
+      if (summary.error) {
+        return { summary, schema: null, rows: null, error: summary.error.message };
+      }
+      try {
+        const [schema, rows] = await Promise.all([
+          GetResultSchema(profileID, domain.GetResultSchemaRequest.createFrom({ jobId: job.jobId, resultSetId: summary.resultSetId })),
+          GetRows(profileID, domain.GetRowsRequest.createFrom({
+            jobId: job.jobId,
+            resultSetId: summary.resultSetId,
+            start: 0,
+            count: RESULT_PREVIEW_ROW_LIMIT,
+          })),
+        ]);
+        return { summary, schema, rows, error: '' };
+      } catch (err) {
+        return { summary, schema: null, rows: null, error: formatError(err) };
+      }
+    }));
+  }
+
+  async function statementResultState(profileID: string, job: domain.JobSummary): Promise<ResultState> {
+    const statements = await loadStatementResults(profileID, job);
+    return { schema: null, rows: null, statements, activeStatement: defaultStatementIndex(statements) };
+  }
+
   async function loadFirstResultPage(
     profileID: string,
     completedJob: domain.JobSummary,
     tabID: string,
   ) {
+    if (isMultiStatementJob(completedJob)) {
+      updateTab(tabID, { result: await statementResultState(profileID, completedJob) });
+      return;
+    }
     const resultSetID = completedJob.resultSets[0]?.resultSetId || 'rs_1';
 
     try {
@@ -3321,6 +3408,10 @@ export default function App() {
     tabID: string,
     resultTabID: string,
   ) {
+    if (isMultiStatementJob(completedJob)) {
+      updateQueryResultTab(tabID, resultTabID, { result: await statementResultState(profileID, completedJob) });
+      return;
+    }
     const resultSetID = completedJob.resultSets[0]?.resultSetId || 'rs_1';
 
     try {
@@ -3400,7 +3491,7 @@ export default function App() {
                 activeJobID: '',
               });
 
-              if (nextJob.status === 'succeeded') {
+              if (shouldLoadResults(nextJob)) {
                 await loadFirstResultPage(nextJob.profileId, nextJob, tab.id);
               }
               return;
@@ -3443,7 +3534,7 @@ export default function App() {
                 activeJobID: '',
               });
 
-              if (nextJob.status === 'succeeded') {
+              if (shouldLoadResults(nextJob)) {
                 await loadFirstResultTabPage(nextJob.profileId, nextJob, tab.id, resultTab.id);
               }
               return;
@@ -3957,26 +4048,42 @@ export default function App() {
                 </div>
                 <div className="result-summary">
                   <span className="result-label">
-                    {visibleResult.rows ? resultLabel(visibleResult.rows, visibleJob) : 'Results'}
+                    {visibleStatements
+                      ? `${visibleStatements.length} statements${visibleRows ? ` · ${resultLabel(visibleRows, visibleJob).replace(/^Results: /, '')}` : ''}`
+                      : visibleRows ? resultLabel(visibleRows, visibleJob) : 'Results'}
                   </span>
                   <span className={`status-pill ${status}`}>{status}</span>
                 </div>
               </header>
               {visibleError ? (
                 <ErrorMessage message={visibleError} />
+              ) : visibleStatements ? (
+                <StatementResults
+                  statements={visibleStatements}
+                  active={visibleResult.activeStatement ?? 0}
+                  job={visibleJob}
+                  continueOnError={continueOnError}
+                  onContinueOnErrorChange={setContinueOnError}
+                  onSelect={selectVisibleStatement}
+                  onCopyText={copyResultText}
+                />
               ) : visibleResult.schema && visibleResult.rows ? (
                 <ResultTable schema={visibleResult.schema} rows={visibleResult.rows} onCopyText={copyResultText} />
               ) : (
                 <div className="result-placeholder">
                   {visibleRunning ? (
                     <span className="placeholder-line">
-                      <LoaderCircle size={15} strokeWidth={2} className="spin" /> Running…
+                      <LoaderCircle size={15} strokeWidth={2} className="spin" />
+                      {isMultiStatementJob(visibleJob)
+                        ? `Running… ${visibleJob?.resultSets.length} statements done`
+                        : 'Running…'}
                     </span>
                   ) : (
                     <>
                       <span className="placeholder-line">Run a query to see its results here.</span>
                       <span className="placeholder-hint">
-                        <kbd>Ctrl</kbd>+<kbd>Enter</kbd> runs the statement at the cursor, or the selection.
+                        <kbd>Ctrl</kbd>+<kbd>Enter</kbd> runs the statement at the cursor, or the selection;{' '}
+                        <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Enter</kbd> runs the whole script.
                       </span>
                     </>
                   )}

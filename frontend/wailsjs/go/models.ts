@@ -352,6 +352,8 @@ export namespace domain {
 	    rowsAffected: number;
 	    rowCountKnown: boolean;
 	    rowCount: number;
+	    statement?: string;
+	    error?: JobError;
 	
 	    static createFrom(source: any = {}) {
 	        return new ResultSetSummary(source);
@@ -365,7 +367,27 @@ export namespace domain {
 	        this.rowsAffected = source["rowsAffected"];
 	        this.rowCountKnown = source["rowCountKnown"];
 	        this.rowCount = source["rowCount"];
+	        this.statement = source["statement"];
+	        this.error = this.convertValues(source["error"], JobError);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class JobSummary {
 	    jobId: string;
@@ -376,6 +398,7 @@ export namespace domain {
 	    endedAt: number;
 	    error?: JobError;
 	    resultSets: ResultSetSummary[];
+	    notice?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new JobSummary(source);
@@ -391,6 +414,7 @@ export namespace domain {
 	        this.endedAt = source["endedAt"];
 	        this.error = this.convertValues(source["error"], JobError);
 	        this.resultSets = this.convertValues(source["resultSets"], ResultSetSummary);
+	        this.notice = source["notice"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -833,6 +857,7 @@ export namespace domain {
 	    mode: string;
 	    limit?: number;
 	    readOnly: boolean;
+	    continueOnError: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new RunQueryRequest(source);
@@ -847,6 +872,7 @@ export namespace domain {
 	        this.mode = source["mode"];
 	        this.limit = source["limit"];
 	        this.readOnly = source["readOnly"];
+	        this.continueOnError = source["continueOnError"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
