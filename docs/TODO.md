@@ -15,7 +15,7 @@ Everyday usability features that are still missing. The bigger, longer-term dire
 - [x] **A detail view for one cell or row:** a side panel for long text, pretty-printed JSON and JSONB, and arrays. Ctrl+I or right-click → "Show value".
 - [x] **Query parameters:** when the SQL contains `:name` or `$1`, ask for the values before running and remember them per script.
 - [x] **Snippets / saved queries** with names and tags, separate from scripts. Right pane → Snippets; "Save as Snippet…" in the editor menu, the command palette and history.
-- [ ] **Rerun a history entry against another connection.**
+- [x] **Rerun a history entry against another connection.** The ⇄ button on a history entry.
 - [ ] **Multiple statements in one run:** one result tab per statement, with a "stop on error" or "continue" choice.
 - [ ] **Find in results** (Ctrl+F within the grid), and showing how many rows the quick filter matched, e.g. "23 of 1,000".
 

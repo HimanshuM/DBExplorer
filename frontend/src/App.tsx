@@ -114,7 +114,7 @@ import { ResultTable, resultLabel } from './resultTable';
 import { getSQLExecutionTarget, getSQLStatementAtCursor, statementInsertPoint } from './sqlSelection';
 import { StatusBar, collectJobStatusItems, type StatusBarConnection } from './statusBar';
 import { ConnectionDropdown, DatabaseDropdown } from './connectionDropdown';
-import { EnvironmentBadge, isReadOnlyRun, profileEnvironment } from './environment';
+import { EnvironmentBadge, environmentLabel, isReadOnlyRun, profileEnvironment } from './environment';
 import { RunConfirmationDialog, type RunConfirmationRequest } from './runConfirmation';
 import { ParamsDialog, type ParamsRequest } from './paramsDialog';
 import { findSQLParams, substituteSQLParams, type SQLParamValue } from './sqlParams';
@@ -2946,6 +2946,32 @@ export default function App() {
     openQueryTab(profileExists ? entry.profileId : activeProfileID, profileExists ? entry.database : selectedDatabase, entry.sql);
   }
 
+  /** Reruns a history entry in a new tab, on the connection picked from a menu. */
+  function openRunOnMenu(entry: domain.HistoryEntry, anchor: HTMLElement) {
+    const box = anchor.getBoundingClientRect();
+    const items: ContextMenuItem[] = [...profiles]
+      .sort((left, right) => (left.name || left.id).localeCompare(right.name || right.id, undefined, { sensitivity: 'base' }))
+      .map((profile) => {
+        const original = profile.id === entry.profileId;
+        const environment = profileEnvironment(profile);
+        return {
+          label: profile.name || profile.id,
+          icon: Plug,
+          hint: [original ? 'original' : '', environment === 'dev' ? '' : environmentLabel(environment)].filter(Boolean).join(' · '),
+          danger: environment === 'prod',
+          // The same database on the original connection; elsewhere that
+          // connection's own default, as the other server may not have it.
+          onSelect: () => openQueryTab(profile.id, original ? entry.database : profile.database || entry.database, entry.sql, true),
+        };
+      });
+    setContextMenu({
+      x: box.right,
+      y: box.bottom + 2,
+      items: items.length > 0 ? items : [{ label: 'No connections', disabled: true, onSelect: () => {} }],
+      returnFocus: anchor,
+    });
+  }
+
   function deleteHistoryEntry(entry: domain.HistoryEntry) {
     setHistoryEntries((current) => current.filter((candidate) => candidate.id !== entry.id));
     DeleteHistory(entry.id)
@@ -3997,6 +4023,7 @@ export default function App() {
             onInsert={(entry) => insertStatementIntoEditor(entry.sql)}
             onCopy={(entry) => void copyToClipboard(entry.sql)}
             onSaveAsSnippet={(entry) => openSnippetDialog(snippetDraft({ sql: entry.sql.trim() }))}
+            onRunOn={openRunOnMenu}
             onDelete={deleteHistoryEntry}
             onClear={clearHistory}
             onClose={() => setHistoryOpen(false)}

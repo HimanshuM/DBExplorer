@@ -1,4 +1,4 @@
-import { BookmarkPlus, Copy, CornerDownLeft, History, LoaderCircle, Search, SquarePen, Trash2, X } from 'lucide-react';
+import { ArrowRightLeft, BookmarkPlus, Copy, CornerDownLeft, History, LoaderCircle, Search, SquarePen, Trash2, X } from 'lucide-react';
 import { domain } from '../wailsjs/go/models';
 import { EnvironmentBadge, type Environment } from './environment';
 import { SidePaneTabs, type SidePaneView } from './sidePaneTabs';
@@ -19,6 +19,7 @@ export function HistoryPanel({
   onInsert,
   onCopy,
   onSaveAsSnippet,
+  onRunOn,
   onDelete,
   onClear,
   onClose,
@@ -37,6 +38,8 @@ export function HistoryPanel({
   onInsert: (entry: domain.HistoryEntry) => void;
   onCopy: (entry: domain.HistoryEntry) => void;
   onSaveAsSnippet: (entry: domain.HistoryEntry) => void;
+  /** Offer the connections to run the entry on, in a menu below `anchor`. */
+  onRunOn: (entry: domain.HistoryEntry, anchor: HTMLElement) => void;
   onDelete: (entry: domain.HistoryEntry) => void;
   onClear: () => void;
   onClose: () => void;
@@ -151,6 +154,15 @@ export function HistoryPanel({
                 <span className="history-entry-actions">
                   <button type="button" aria-label="Open in a new tab" title="Open in a new tab" onClick={() => onOpen(entry)}>
                     <SquarePen size={13} strokeWidth={2} />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Run on a connection"
+                    title="Run on a connection…"
+                    aria-haspopup="menu"
+                    onClick={(event) => onRunOn(entry, event.currentTarget)}
+                  >
+                    <ArrowRightLeft size={13} strokeWidth={2} />
                   </button>
                   <button type="button" aria-label="Insert into the editor" title="Insert into the editor" onClick={() => onInsert(entry)}>
                     <CornerDownLeft size={13} strokeWidth={2} />
