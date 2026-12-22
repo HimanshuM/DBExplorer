@@ -887,7 +887,9 @@ button svg {
 }
 
 .results-region {
-  overflow: hidden;
+  /* clip, not hidden: a grid submenu reaching past the bottom would otherwise
+     scroll the region (and the result tabs out of view) to show itself. */
+  overflow: clip;
 }
 
 .resize-handle {
