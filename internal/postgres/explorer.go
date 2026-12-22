@@ -1035,7 +1035,9 @@ func (e *Explorer) buildRelationDDL(ctx context.Context, conn *pgx.Conn, oid uin
 		if info.Kind == domain.ExplorerObjectKindMaterializedView {
 			statement = "CREATE MATERIALIZED VIEW"
 		}
-		return fmt.Sprintf("%s %s AS\n%s;", statement, qualifiedName, strings.TrimSpace(viewDefinition)), nil
+		// pg_get_viewdef already ends the query with a semicolon.
+		body := strings.TrimSuffix(strings.TrimSpace(viewDefinition), ";")
+		return fmt.Sprintf("%s %s AS\n%s;", statement, qualifiedName, body), nil
 	default:
 		var lines []string
 		for _, column := range info.Columns {
