@@ -12,6 +12,13 @@ export function describeConnectionError(raw: string): string | null {
     return null;
   }
 
+  // The SSH tunnel's problems first: their messages also mention refused
+  // connections and passwords, but on the SSH server's side.
+  const ssh = describeSSHError(text);
+  if (ssh) {
+    return ssh;
+  }
+
   const user = /for user "([^"]+)"/.exec(text)?.[1];
   const address = /dial tcp ([^:\s]+:\d+)/.exec(text)?.[1] ?? hostPort(text);
 
@@ -53,6 +60,41 @@ export function describeConnectionError(raw: string): string | null {
   }
   if (/too many connections|SQLSTATE 53300/i.test(text)) {
     return 'The server has too many connections open right now.';
+  }
+  return null;
+}
+
+function describeSSHError(text: string): string | null {
+  const fingerprint = /(SHA256:[A-Za-z0-9+/=]+)/.exec(text)?.[1] ?? '';
+  if (/SSH host key of .* has CHANGED/.test(text)) {
+    return `The SSH server's host key has changed (now ${fingerprint}). Check with its administrator before trusting it.`;
+  }
+  if (/SSH host key of .* is not trusted yet/.test(text)) {
+    return `The SSH server's host key isn't trusted yet: ${fingerprint}.`;
+  }
+  const login = /log in to the SSH server (\S+) as (\S+?):/.exec(text);
+  if (login) {
+    return `The SSH server ${login[1]} rejected the login for "${login[2]}".`;
+  }
+  const reach = /reach the SSH server (\S+?):/.exec(text);
+  if (reach) {
+    return `Can't reach the SSH server ${reach[1]}.`;
+  }
+  const tunnel = /open a tunnel to (\S+) through SSH/.exec(text);
+  if (tunnel) {
+    return `The SSH server couldn't reach the database at ${tunnel[1]}. Host and port are as the SSH server sees them.`;
+  }
+  if (/SSH private key is protected by a passphrase/.test(text)) {
+    return "The SSH private key needs its passphrase.";
+  }
+  if (/read the SSH private key/.test(text)) {
+    return "Couldn't read the SSH private key file.";
+  }
+  if (/SSH agent|SSH_AUTH_SOCK/.test(text)) {
+    return "Couldn't use the SSH agent: is one running?";
+  }
+  if (/enter the SSH password/.test(text)) {
+    return 'Enter the SSH password.';
   }
   return null;
 }

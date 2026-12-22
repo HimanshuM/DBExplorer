@@ -67,7 +67,7 @@ func (c *connCache) getOrOpenConn(ctx context.Context, profileID domain.ConnProf
 		if !ok {
 			return nil, domain.ConnProfile{}, fmt.Errorf("no driver registered for kind %q", profile.Kind)
 		}
-		conn, err := factory.Open(ctx, profile, domain.SecretRef{KeyringKey: string(profile.ID)})
+		conn, err := factory.Open(ctx, profile, domain.SecretRefFor(profile.ID))
 		if err != nil {
 			return nil, domain.ConnProfile{}, fmt.Errorf("open connection for profile %q: %w", profileID, err)
 		}

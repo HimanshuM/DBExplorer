@@ -209,6 +209,46 @@ export namespace domain {
 		}
 	}
 	
+	export class SSHTunnel {
+	    enabled?: boolean;
+	    host?: string;
+	    port?: number;
+	    user?: string;
+	    auth?: string;
+	    keyPath?: string;
+	    hostKey?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SSHTunnel(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.host = source["host"];
+	        this.port = source["port"];
+	        this.user = source["user"];
+	        this.auth = source["auth"];
+	        this.keyPath = source["keyPath"];
+	        this.hostKey = source["hostKey"];
+	    }
+	}
+	export class SSLSettings {
+	    rootCert?: string;
+	    cert?: string;
+	    key?: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SSLSettings(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.rootCert = source["rootCert"];
+	        this.cert = source["cert"];
+	        this.key = source["key"];
+	    }
+	}
 	export class ConnProfile {
 	    id: string;
 	    name: string;
@@ -221,6 +261,8 @@ export namespace domain {
 	    sslMode: string;
 	    environment?: string;
 	    options: Record<string, string>;
+	    ssl: SSLSettings;
+	    ssh: SSHTunnel;
 	
 	    static createFrom(source: any = {}) {
 	        return new ConnProfile(source);
@@ -239,7 +281,27 @@ export namespace domain {
 	        this.sslMode = source["sslMode"];
 	        this.environment = source["environment"];
 	        this.options = source["options"];
+	        this.ssl = this.convertValues(source["ssl"], SSLSettings);
+	        this.ssh = this.convertValues(source["ssh"], SSHTunnel);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class ConnectionTestResult {
 	    ok: boolean;
@@ -1159,6 +1221,8 @@ export namespace domain {
 	        this.backendPid = source["backendPid"];
 	    }
 	}
+	
+	
 	export class SaveScriptRequest {
 	    path: string;
 	    title: string;

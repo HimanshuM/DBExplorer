@@ -27,6 +27,12 @@ func (a *ScriptAPI) SaveWorkspace(workspace domain.ScriptWorkspace) error {
 	return a.service.SaveWorkspace(context.Background(), workspace)
 }
 
+// ChooseFile asks for a file to open, e.g. a certificate or SSH key; empty
+// when the dialog was cancelled.
+func (a *ScriptAPI) ChooseFile(title string) (string, error) {
+	return runtime.OpenFileDialog(a.ctx(), runtime.OpenDialogOptions{Title: title, ShowHiddenFiles: true})
+}
+
 func (a *ScriptAPI) SaveScript(req domain.SaveScriptRequest) (domain.SaveScriptResponse, error) {
 	path := req.Path
 	if req.ChooseLocation {

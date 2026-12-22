@@ -1,7 +1,9 @@
 package postgres
 
 import (
+	"context"
 	"fmt"
+	"strings"
 
 	"dbx/internal/domain"
 	"dbx/internal/driver"
@@ -60,18 +62,33 @@ func buildConnConfig(profile domain.ConnProfile, database string) (*pgx.ConnConf
 		return nil, fmt.Errorf("database cannot be empty")
 	}
 
-	connString := fmt.Sprintf(
-		"host=%s port=%d user=%s dbname=%s sslmode=%s",
-		profile.Host,
-		profile.Port,
-		profile.User,
-		targetDB,
-		profile.SSLMode,
-	)
+	// Settings left empty take libpq's defaults (e.g. port 5432).
+	settings := []string{"dbname=" + connValue(targetDB)}
+	if profile.Port > 0 {
+		settings = append(settings, fmt.Sprintf("port=%d", profile.Port))
+	}
+	for _, setting := range []struct{ name, value string }{
+		{"host", profile.Host},
+		{"user", profile.User},
+		{"sslmode", profile.SSLMode},
+		{"sslrootcert", expandHome(profile.SSL.RootCert)},
+		{"sslcert", expandHome(profile.SSL.Cert)},
+		{"sslkey", expandHome(profile.SSL.Key)},
+	} {
+		if setting.value != "" {
+			settings = append(settings, setting.name+"="+connValue(setting.value))
+		}
+	}
 
-	cfg, err := pgx.ParseConfig(connString)
+	cfg, err := pgx.ParseConfig(strings.Join(settings, " "))
 	if err != nil {
 		return nil, fmt.Errorf("parse postgres connection config: %w", err)
+	}
+
+	if profile.SSH.Enabled {
+		// The host is as the SSH server sees it: don't look it up here.
+		cfg.LookupFunc = func(_ context.Context, host string) ([]string, error) { return []string{host}, nil }
+		cfg.DialFunc = sshDialer(profile)
 	}
 
 	// The password is resolved from the keyring by the factory before the
@@ -80,4 +97,9 @@ func buildConnConfig(profile domain.ConnProfile, database string) (*pgx.ConnConf
 		cfg.Password = password
 	}
 	return cfg, nil
+}
+
+// connValue quotes a value for a libpq keyword/value connection string.
+func connValue(value string) string {
+	return "'" + strings.NewReplacer(`\`, `\\`, `'`, `\'`).Replace(value) + "'"
 }

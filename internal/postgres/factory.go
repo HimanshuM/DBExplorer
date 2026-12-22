@@ -43,17 +43,24 @@ func WithFactorySecretStore(store secrets.Store) FactoryOption {
 // in the profile's options (e.g. typed into the connection form) wins over the
 // stored one; otherwise it is looked up by secret.KeyringKey.
 func (f *Factory) resolveSecret(profile domain.ConnProfile, secret domain.SecretRef) (domain.ConnProfile, error) {
-	if profile.Password() != "" || secret.KeyringKey == "" || f.secretStore == nil {
-		return profile, nil
+	slots := []struct{ option, key, what string }{
+		{domain.PasswordOption, secret.KeyringKey, "password"},
+		{domain.SSHSecretOption, secret.SSHKeyringKey, "SSH secret"},
 	}
-	password, err := f.secretStore.Get(secret.KeyringKey)
-	if errors.Is(err, secrets.ErrNotFound) {
-		return profile, nil
+	for _, slot := range slots {
+		if profile.Option(slot.option) != "" || slot.key == "" || f.secretStore == nil {
+			continue
+		}
+		value, err := f.secretStore.Get(slot.key)
+		if errors.Is(err, secrets.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return domain.ConnProfile{}, fmt.Errorf("read saved %s from keyring: %w", slot.what, err)
+		}
+		profile = profile.WithOption(slot.option, value)
 	}
-	if err != nil {
-		return domain.ConnProfile{}, fmt.Errorf("read saved password from keyring: %w", err)
-	}
-	return profile.WithPassword(password), nil
+	return profile, nil
 }
 
 func (f *Factory) Kind() domain.ConnectionKind {

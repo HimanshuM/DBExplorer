@@ -198,4 +198,18 @@ export type ProfileFormState = {
   database: string;
   sslMode: string;
   environment: Environment;
+  sslRootCert: string;
+  sslCert: string;
+  sslKey: string;
+  sshEnabled: boolean;
+  sshHost: string;
+  sshPort: string;
+  sshUser: string;
+  sshAuth: 'password' | 'key' | 'agent';
+  sshKeyPath: string;
+  /** Trusted host key fingerprint; empty checks ~/.ssh/known_hosts. */
+  sshHostKey: string;
+  /** The SSH password, or the key's passphrase. Never shown once saved. */
+  sshSecret: string;
+  clearSshSecret: boolean;
 };

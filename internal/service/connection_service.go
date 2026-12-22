@@ -77,40 +77,22 @@ func (s *ConnectionService) SaveProfile(ctx context.Context, profile domain.Conn
 		return fmt.Errorf("profile kind cannot be empty")
 	}
 
-	clearPassword := profile.ClearsPassword()
-	profile = profile.WithoutClearPassword()
-	newPassword := profile.Password()
-
 	s.mu.RLock()
 	previous, existed := s.profiles[profile.ID]
 	s.mu.RUnlock()
 
-	switch {
-	case clearPassword:
-		profile = profile.WithoutPassword()
-		if s.secretStore != nil {
-			if err := s.secretStore.Delete(string(profile.ID)); err != nil {
-				return fmt.Errorf("remove saved password from keyring: %w", err)
-			}
+	var secretsChanged bool
+	for _, slot := range profileSecrets(profile.ID) {
+		var changed bool
+		var err error
+		profile, changed, err = s.storeSecret(profile, previous, existed, slot)
+		if err != nil {
+			return err
 		}
-	case newPassword != "":
-		if s.secretStore != nil {
-			if err := s.secretStore.Set(string(profile.ID), newPassword); err != nil {
-				// No usable keyring (e.g. a headless session): fall back to the
-				// profile file rather than losing the password.
-				log.Printf("keyring unavailable, keeping password for profile %q in the profile file: %v", profile.ID, err)
-			} else {
-				profile = profile.WithoutPassword()
-			}
-		}
-	case existed && previous.Password() != "":
-		// A blank password means "keep the saved one". Usually it is in the
-		// keyring and nothing needs doing; a password kept in the profile file
-		// (no keyring) is carried over.
-		profile = profile.WithPassword(previous.Password())
+		secretsChanged = secretsChanged || changed
 	}
 
-	reconnect := !existed || clearPassword || newPassword != "" || !previous.SameConnectionSettings(profile)
+	reconnect := !existed || secretsChanged || !previous.SameConnectionSettings(profile)
 
 	s.mu.Lock()
 	s.profiles[profile.ID] = profile
@@ -127,6 +109,58 @@ func (s *ConnectionService) SaveProfile(ctx context.Context, profile domain.Conn
 		}
 	}
 	return nil
+}
+
+// secretSlot is a secret the connection form can send in a profile's options.
+type secretSlot struct {
+	option      string // carries a new value
+	clearOption string // "true" removes the saved one
+	keyringKey  string
+	what        string
+}
+
+func profileSecrets(id domain.ConnProfileID) []secretSlot {
+	return []secretSlot{
+		{option: domain.PasswordOption, clearOption: domain.ClearPasswordOption, keyringKey: string(id), what: "password"},
+		{option: domain.SSHSecretOption, clearOption: domain.ClearSSHSecretOption, keyringKey: domain.SSHSecretKey(id), what: "SSH secret"},
+	}
+}
+
+// storeSecret moves a secret the form sent into the keyring (or removes the
+// saved one). A blank value keeps the saved one. It reports whether the secret
+// changed.
+func (s *ConnectionService) storeSecret(profile, previous domain.ConnProfile, existed bool, slot secretSlot) (domain.ConnProfile, bool, error) {
+	clear := profile.Option(slot.clearOption) == "true"
+	profile = profile.WithoutOption(slot.clearOption)
+	value := profile.Option(slot.option)
+
+	switch {
+	case clear:
+		profile = profile.WithoutOption(slot.option)
+		if s.secretStore != nil {
+			if err := s.secretStore.Delete(slot.keyringKey); err != nil {
+				return profile, false, fmt.Errorf("remove saved %s from keyring: %w", slot.what, err)
+			}
+		}
+		return profile, true, nil
+	case value != "":
+		if s.secretStore != nil {
+			if err := s.secretStore.Set(slot.keyringKey, value); err != nil {
+				// No usable keyring (e.g. a headless session): fall back to the
+				// profile file rather than losing the secret.
+				log.Printf("keyring unavailable, keeping the %s for profile %q in the profile file: %v", slot.what, profile.ID, err)
+			} else {
+				profile = profile.WithoutOption(slot.option)
+			}
+		}
+		return profile, true, nil
+	case existed && previous.Option(slot.option) != "":
+		// Blank means "keep the saved one". Usually it is in the keyring and
+		// nothing needs doing; one kept in the profile file (no keyring) is
+		// carried over.
+		return profile.WithOption(slot.option, previous.Option(slot.option)), false, nil
+	}
+	return profile, false, nil
 }
 
 func (s *ConnectionService) DeleteProfile(ctx context.Context, profileID domain.ConnProfileID) error {
@@ -149,8 +183,10 @@ func (s *ConnectionService) DeleteProfile(ctx context.Context, profileID domain.
 		}
 	}
 	if s.secretStore != nil {
-		if err := s.secretStore.Delete(string(profileID)); err != nil {
-			log.Printf("failed to delete saved password for profile %q: %v", profileID, err)
+		for _, slot := range profileSecrets(profileID) {
+			if err := s.secretStore.Delete(slot.keyringKey); err != nil {
+				log.Printf("failed to delete saved %s for profile %q: %v", slot.what, profileID, err)
+			}
 		}
 	}
 	return nil
@@ -174,10 +210,14 @@ func (s *ConnectionService) TestConnectionProfile(ctx context.Context, profile d
 	// For a saved profile edited in the form with the password left blank, the
 	// factory falls back to the password saved in the keyring, unless the form
 	// asks for the saved password to be removed.
-	secret := domain.SecretRef{KeyringKey: string(profile.ID)}
+	secret := domain.SecretRefFor(profile.ID)
 	if profile.ClearsPassword() {
 		profile = profile.WithoutClearPassword().WithoutPassword()
-		secret = domain.SecretRef{}
+		secret.KeyringKey = ""
+	}
+	if profile.Option(domain.ClearSSHSecretOption) == "true" {
+		profile = profile.WithoutOption(domain.ClearSSHSecretOption).WithoutOption(domain.SSHSecretOption)
+		secret.SSHKeyringKey = ""
 	}
 	return factory.TestConnection(ctx, profile, secret)
 }

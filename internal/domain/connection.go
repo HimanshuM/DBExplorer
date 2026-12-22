@@ -17,6 +17,78 @@ type ConnProfile struct {
 	// Environment is dev, staging or prod; empty means dev.
 	Environment Environment       `json:"environment,omitempty"`
 	Options     map[string]string `json:"options"`
+	// Certificates for SSL, used with the SSL mode.
+	SSL SSLSettings `json:"ssl,omitzero"`
+	// Reach the server through an SSH tunnel.
+	SSH SSHTunnel `json:"ssh,omitzero"`
+}
+
+// SSLSettings are paths to PEM files; each is optional.
+type SSLSettings struct {
+	// The CA certificate to check the server's against (verify-ca, verify-full).
+	RootCert string `json:"rootCert,omitempty"`
+	// A client certificate and its key, for servers that ask for one.
+	Cert string `json:"cert,omitempty"`
+	Key  string `json:"key,omitempty"`
+}
+
+type SSHAuth string
+
+const (
+	SSHAuthPassword SSHAuth = "password"
+	SSHAuthKey      SSHAuth = "key"
+	SSHAuthAgent    SSHAuth = "agent"
+)
+
+// SSHTunnel connects to the database through an SSH server: the profile's host
+// and port are then as seen from that server (often localhost).
+type SSHTunnel struct {
+	Enabled bool    `json:"enabled,omitempty"`
+	Host    string  `json:"host,omitempty"`
+	Port    int     `json:"port,omitempty"`
+	User    string  `json:"user,omitempty"`
+	Auth    SSHAuth `json:"auth,omitempty"`
+	// The private key file, for key authentication.
+	KeyPath string `json:"keyPath,omitempty"`
+	// The server's trusted host key fingerprint ("SHA256:…"). Empty means
+	// check ~/.ssh/known_hosts.
+	HostKey string `json:"hostKey,omitempty"`
+}
+
+// SSHSecretOption is the Options key that carries the SSH password, or the
+// private key's passphrase, in transit. Like the password, it is never
+// persisted: it lives in the keyring under SSHSecretKey.
+const SSHSecretOption = "sshSecret"
+
+// ClearSSHSecretOption asks for the saved SSH secret to be removed.
+const ClearSSHSecretOption = "clearSshSecret"
+
+// SSHSecretKey is the keyring key of a profile's SSH secret.
+func SSHSecretKey(id ConnProfileID) string {
+	return string(id) + ":ssh"
+}
+
+func (p ConnProfile) Option(name string) string {
+	return p.Options[name]
+}
+
+// WithOption returns a copy of the profile with the option set; the Options map is copied.
+func (p ConnProfile) WithOption(name, value string) ConnProfile {
+	options := make(map[string]string, len(p.Options)+1)
+	for key, existing := range p.Options {
+		options[key] = existing
+	}
+	options[name] = value
+	p.Options = options
+	return p
+}
+
+// WithoutOption returns a copy of the profile without the option; the Options map is copied.
+func (p ConnProfile) WithoutOption(name string) ConnProfile {
+	if _, ok := p.Options[name]; !ok {
+		return p
+	}
+	return p.withoutOption(name)
 }
 
 // EffectiveEnvironment returns the profile's environment, treating unset or
@@ -44,6 +116,13 @@ type ConnectionTestResult struct {
 
 type SecretRef struct {
 	KeyringKey string `json:"keyringKey"`
+	// Where the SSH tunnel's password or key passphrase is kept.
+	SSHKeyringKey string `json:"sshKeyringKey"`
+}
+
+// SecretRefFor names where a saved profile's secrets are kept.
+func SecretRefFor(id ConnProfileID) SecretRef {
+	return SecretRef{KeyringKey: string(id), SSHKeyringKey: SSHSecretKey(id)}
 }
 
 // PasswordOption is the Options key that carries a password in transit
@@ -71,12 +150,12 @@ func (p ConnProfile) WithoutClearPassword() ConnProfile {
 }
 
 // SameConnectionSettings reports whether two profiles connect the same way:
-// same server, user, database, SSL mode and options. Name, folder and
+// same server, user, database, SSL settings, SSH tunnel and options. Name, folder and
 // environment are not compared.
 func (p ConnProfile) SameConnectionSettings(other ConnProfile) bool {
 	if p.Kind != other.Kind || p.Host != other.Host || p.Port != other.Port ||
 		p.User != other.User || p.Database != other.Database || p.SSLMode != other.SSLMode ||
-		len(p.Options) != len(other.Options) {
+		p.SSL != other.SSL || p.SSH != other.SSH || len(p.Options) != len(other.Options) {
 		return false
 	}
 	for key, value := range p.Options {

@@ -144,3 +144,51 @@ func TestMigratePlaintextPasswordsKeepsPasswordsWithoutKeyring(t *testing.T) {
 		t.Fatal("profile file was rewritten although nothing was migrated")
 	}
 }
+
+func TestSSHSecretIsKeptInTheKeyringLikeThePassword(t *testing.T) {
+	store := &recordingProfileStore{}
+	secretStore := secrets.NewMemoryStore()
+	service := NewConnectionServiceWithStore(driver.NewRegistry(), map[domain.ConnProfileID]domain.ConnProfile{}, store).WithSecretStore(secretStore)
+	key := domain.SSHSecretKey("p1")
+
+	profile := postgresProfile("p1", "db-pass").WithOption(domain.SSHSecretOption, "ssh-pass")
+	profile.SSH = domain.SSHTunnel{Enabled: true, Host: "bastion", Port: 22, User: "me", Auth: domain.SSHAuthPassword}
+	if err := service.SaveProfile(context.Background(), profile); err != nil {
+		t.Fatalf("SaveProfile: %v", err)
+	}
+	if got, _ := secretStore.Get(key); got != "ssh-pass" {
+		t.Fatalf("expected the SSH secret in the keyring, got %q", got)
+	}
+	if got, _ := secretStore.Get("p1"); got != "db-pass" {
+		t.Fatalf("the password should be stored apart, got %q", got)
+	}
+	saved := store.profiles[0]
+	if saved.Option(domain.SSHSecretOption) != "" || saved.SSH.Host != "bastion" {
+		t.Fatalf("the SSH secret must not reach the profile file: %+v", saved)
+	}
+
+	// Blank keeps it; clearing removes it.
+	if err := service.SaveProfile(context.Background(), saved); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := secretStore.Get(key); got != "ssh-pass" {
+		t.Fatalf("a blank SSH secret should keep the saved one, got %q", got)
+	}
+	if err := service.SaveProfile(context.Background(), saved.WithOption(domain.ClearSSHSecretOption, "true")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := secretStore.Get(key); !errors.Is(err, secrets.ErrNotFound) {
+		t.Fatalf("expected the SSH secret removed, got %v", err)
+	}
+	if got, _ := secretStore.Get("p1"); got != "db-pass" {
+		t.Fatalf("clearing the SSH secret must leave the password, got %q", got)
+	}
+
+	_ = secretStore.Set(key, "again")
+	if err := service.DeleteProfile(context.Background(), "p1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := secretStore.Get(key); !errors.Is(err, secrets.ErrNotFound) {
+		t.Fatalf("deleting the profile should remove its SSH secret, got %v", err)
+	}
+}

@@ -195,7 +195,7 @@ func TestConnectionServiceTestConnection(t *testing.T) {
 			if gotProfile.ID != profile.ID {
 				t.Fatalf("expected profile %q, got %q", profile.ID, gotProfile.ID)
 			}
-			if secret != (domain.SecretRef{KeyringKey: string(profile.ID)}) {
+			if secret != domain.SecretRefFor(profile.ID) {
 				t.Fatalf("expected secret ref keyed by profile ID, got %+v", secret)
 			}
 			return expectedResult, expectedErr

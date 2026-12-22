@@ -23,5 +23,5 @@ Everyday usability features that are still missing. The bigger, longer-term dire
 
 - [x] **Activity view:** right-click a connection or database → Show activity. Live sessions (refreshed every 2 s) with who waits on whom, long open transactions flagged, Cancel query and Terminate (confirmed), and a Locks view.
 - [x] **Import CSV into a table:** right-click a table (or the Data view's import button) → Import CSV…. Delimiter detection, header matching by name, a preview, a dry run that loads every row and rolls back, and an all-or-nothing import that names the file line of a bad row.
-- [ ] **SSH tunnels and SSL/TLS settings on connections.**
+- [x] **SSH tunnels and SSL/TLS settings on connections.** SSL CA, client certificate and key files; an SSH tunnel with password, private key (and passphrase) or agent login, its secret in the keyring, and host keys checked against a pinned fingerprint or `~/.ssh/known_hosts`. A failed test offers to trust an unknown key.
 - [x] **Restore the session on restart:** object and Activity tabs (with their section and data filter) and the tab in front come back; each script keeps its cursor and scroll; a script's last run shows with Run again. Nothing runs on its own, and restored tabs load only when shown.

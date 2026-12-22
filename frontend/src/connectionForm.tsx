@@ -1,5 +1,6 @@
-import { CircleAlert, CircleCheck, LoaderCircle } from 'lucide-react';
+import { CircleAlert, CircleCheck, FolderOpen, KeyRound, LoaderCircle } from 'lucide-react';
 import { domain } from '../wailsjs/go/models';
+import { ChooseFile } from '../wailsjs/go/api/ScriptAPI';
 import { Dialog } from './components/Dialog';
 import { Select } from './components/Select';
 import { ErrorMessage, describeConnectionError } from './connectionErrors';
@@ -18,7 +19,31 @@ export const defaultProfileForm: ProfileFormState = {
   database: 'postgres',
   sslMode: 'disable',
   environment: 'dev',
+  sslRootCert: '',
+  sslCert: '',
+  sslKey: '',
+  sshEnabled: false,
+  sshHost: '',
+  sshPort: '22',
+  sshUser: '',
+  sshAuth: 'password',
+  sshKeyPath: '',
+  sshHostKey: '',
+  sshSecret: '',
+  clearSshSecret: false,
 };
+
+const sshAuthOptions = [
+  { value: 'password', label: 'Password' },
+  { value: 'key', label: 'Private key' },
+  { value: 'agent', label: 'SSH agent' },
+];
+
+/** The fingerprint in a failed test's "host key is not trusted yet / has CHANGED" message. */
+export function untrustedHostKey(message: string) {
+  const match = /SSH host key of .* (?:is not trusted yet: |has CHANGED \(now )(SHA256:[A-Za-z0-9+/=]+)/.exec(message);
+  return match ? { fingerprint: match[1], changed: message.includes('CHANGED') } : null;
+}
 
 export type ConnectionTestState = { ok: boolean; message: string } | null;
 
@@ -56,6 +81,26 @@ export function ConnectionDialog({
 }) {
   const busy = saving || testing;
   const editing = Boolean(form.id);
+  const hostKey = testResult && !testResult.ok ? untrustedHostKey(testResult.message) : null;
+
+  async function browse(field: 'sslRootCert' | 'sslCert' | 'sslKey' | 'sshKeyPath', title: string) {
+    const path = await ChooseFile(title).catch(() => '');
+    if (path) {
+      onChange(field, path);
+    }
+  }
+
+  const fileField = (field: 'sslRootCert' | 'sslCert' | 'sslKey' | 'sshKeyPath', label: string, placeholder: string) => (
+    <label className="span-2">
+      <span>{label}</span>
+      <span className="file-field">
+        <input value={form[field]} placeholder={placeholder} onChange={(event) => onChange(field, event.target.value)} disabled={busy} spellCheck={false} />
+        <button type="button" onClick={() => void browse(field, label)} disabled={busy} aria-label={`Browse for the ${label.toLowerCase()}`} title="Browse…">
+          <FolderOpen size={14} strokeWidth={2} />
+        </button>
+      </span>
+    </label>
+  );
 
   return (
     <Dialog
@@ -79,6 +124,16 @@ export function ConnectionDialog({
                 {testResult.ok ? <CircleCheck size={14} strokeWidth={2} /> : <CircleAlert size={14} strokeWidth={2} />}
                 {testResult.ok ? 'Connection works' : describeConnectionError(testResult.message) ?? testResult.message}
               </span>
+            ) : null}
+            {hostKey ? (
+              <button
+                type="button"
+                className={`link-button trust-host-key${hostKey.changed ? ' danger' : ''}`}
+                onClick={() => onChange('sshHostKey', hostKey.fingerprint)}
+                title={`Trust ${hostKey.fingerprint} for this connection, then test again`}
+              >
+                <KeyRound size={13} strokeWidth={2} /> {hostKey.changed ? 'Trust the new key' : 'Trust this host key'}
+              </button>
             ) : null}
           </div>
           <button type="button" onClick={onTest} disabled={busy}>
@@ -213,6 +268,91 @@ export function ConnectionDialog({
             onChange={(value) => onChange('sslMode', value)}
           />
         </div>
+        {form.sslMode !== 'disable' ? (
+          <fieldset className="form-section span-2">
+            <legend>SSL certificates (optional)</legend>
+            {fileField('sslRootCert', 'CA certificate', 'Checks the server (verify-ca, verify-full)')}
+            {fileField('sslCert', 'Client certificate', 'For servers that ask for one')}
+            {fileField('sslKey', 'Client key', 'The client certificate’s key')}
+          </fieldset>
+        ) : null}
+        <label className="form-check span-2">
+          <input type="checkbox" checked={form.sshEnabled} onChange={(event) => onChange('sshEnabled', event.target.checked)} disabled={busy} />
+          Connect through an SSH tunnel
+        </label>
+        {form.sshEnabled ? (
+          <fieldset className="form-section span-2">
+            <legend>SSH tunnel</legend>
+            <p className="form-hint span-2">Host and port above are then as the SSH server sees them, often localhost.</p>
+            <div className="form-row span-2">
+              <label>
+                <span>SSH host</span>
+                <input value={form.sshHost} onChange={(event) => onChange('sshHost', event.target.value)} disabled={busy} />
+              </label>
+              <label>
+                <span>Port</span>
+                <input inputMode="numeric" value={form.sshPort} onChange={(event) => onChange('sshPort', event.target.value)} disabled={busy} />
+              </label>
+            </div>
+            <label>
+              <span>SSH user</span>
+              <input value={form.sshUser} autoComplete="off" onChange={(event) => onChange('sshUser', event.target.value)} disabled={busy} />
+            </label>
+            <div className="form-field">
+              <span id="connection-ssh-auth-label">Authentication</span>
+              <Select
+                labelledBy="connection-ssh-auth-label"
+                options={sshAuthOptions}
+                value={form.sshAuth}
+                disabled={busy}
+                ariaLabel="SSH authentication"
+                className="form-select-menu"
+                onChange={(value) => onChange('sshAuth', value as ProfileFormState['sshAuth'])}
+              />
+            </div>
+            {form.sshAuth === 'key' ? fileField('sshKeyPath', 'Private key file', '~/.ssh/id_ed25519') : null}
+            {form.sshAuth !== 'agent' ? (
+              <div className="password-field span-2">
+                <label>
+                  <span>{form.sshAuth === 'key' ? 'Key passphrase' : 'SSH password'}</span>
+                  <input
+                    type="password"
+                    value={form.clearSshSecret ? '' : form.sshSecret}
+                    placeholder={form.clearSshSecret
+                      ? 'It will be removed'
+                      : editing ? 'Leave blank to keep the saved one' : form.sshAuth === 'key' ? 'Only if the key has one' : undefined}
+                    autoComplete="new-password"
+                    onChange={(event) => onChange('sshSecret', event.target.value)}
+                    disabled={busy || form.clearSshSecret}
+                  />
+                </label>
+                {editing ? (
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => {
+                      onChange('clearSshSecret', !form.clearSshSecret);
+                      onChange('sshSecret', '');
+                    }}
+                    disabled={busy}
+                  >
+                    {form.clearSshSecret ? 'Keep the saved one' : `Remove the saved ${form.sshAuth === 'key' ? 'passphrase' : 'password'}`}
+                  </button>
+                ) : null}
+              </div>
+            ) : null}
+            <label className="span-2">
+              <span>Host key fingerprint</span>
+              <input
+                value={form.sshHostKey}
+                placeholder="Empty: checked against ~/.ssh/known_hosts"
+                spellCheck={false}
+                onChange={(event) => onChange('sshHostKey', event.target.value.trim())}
+                disabled={busy}
+              />
+            </label>
+          </fieldset>
+        ) : null}
         {error ? <ErrorMessage message={error} className="message error span-2" /> : null}
       </form>
     </Dialog>
@@ -238,6 +378,18 @@ export function buildProfile(form: ProfileFormState) {
   if (!Number.isInteger(port) || port <= 0 || port > 65535) {
     throw new Error('Port must be a valid TCP port.');
   }
+  const sshPort = Number.parseInt(form.sshPort || '22', 10);
+  if (form.sshEnabled) {
+    if (!form.sshHost.trim() || !form.sshUser.trim()) {
+      throw new Error('The SSH tunnel needs a host and a user.');
+    }
+    if (!Number.isInteger(sshPort) || sshPort <= 0 || sshPort > 65535) {
+      throw new Error('The SSH port must be a valid TCP port.');
+    }
+    if (form.sshAuth === 'key' && !form.sshKeyPath.trim()) {
+      throw new Error('Choose the private key file for the SSH tunnel.');
+    }
+  }
 
   return domain.ConnProfile.createFrom({
     id,
@@ -251,6 +403,21 @@ export function buildProfile(form: ProfileFormState) {
     sslMode: form.sslMode,
     environment: form.environment,
     options: profileOptions(form),
+    ssl: form.sslMode === 'disable' ? {} : {
+      rootCert: form.sslRootCert.trim(),
+      cert: form.sslCert.trim(),
+      key: form.sslKey.trim(),
+    },
+    // Kept when switched off, so turning the tunnel back on restores it.
+    ssh: {
+      enabled: form.sshEnabled,
+      host: form.sshHost.trim(),
+      port: form.sshHost.trim() ? sshPort : 0,
+      user: form.sshUser.trim(),
+      auth: form.sshHost.trim() ? form.sshAuth : '',
+      keyPath: form.sshAuth === 'key' ? form.sshKeyPath.trim() : '',
+      hostKey: form.sshHostKey.trim(),
+    },
   });
 }
 
@@ -262,10 +429,18 @@ function passwordPlaceholder(form: ProfileFormState) {
 }
 
 function profileOptions(form: ProfileFormState): Record<string, string> {
+  const options: Record<string, string> = {};
   if (form.clearPassword) {
-    return { clearPassword: 'true' };
+    options.clearPassword = 'true';
+  } else if (form.password) {
+    options.password = form.password;
   }
-  return form.password ? { password: form.password } : {};
+  if (form.clearSshSecret) {
+    options.clearSshSecret = 'true';
+  } else if (form.sshSecret) {
+    options.sshSecret = form.sshSecret;
+  }
+  return options;
 }
 
 function createProfileID() {

@@ -25,5 +25,17 @@ export function profileToForm(profile: domain.ConnProfile): ProfileFormState {
     database: profile.database,
     sslMode: profile.sslMode || 'disable',
     environment: profileEnvironment(profile),
+    sslRootCert: profile.ssl?.rootCert ?? '',
+    sslCert: profile.ssl?.cert ?? '',
+    sslKey: profile.ssl?.key ?? '',
+    sshEnabled: Boolean(profile.ssh?.enabled),
+    sshHost: profile.ssh?.host ?? '',
+    sshPort: String(profile.ssh?.port || 22),
+    sshUser: profile.ssh?.user ?? '',
+    sshAuth: (profile.ssh?.auth as ProfileFormState['sshAuth']) || 'password',
+    sshKeyPath: profile.ssh?.keyPath ?? '',
+    sshHostKey: profile.ssh?.hostKey ?? '',
+    sshSecret: '',
+    clearSshSecret: false,
   };
 }
