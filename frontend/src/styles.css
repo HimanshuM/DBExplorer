@@ -3117,6 +3117,20 @@ th:first-child {
   font-style: italic;
 }
 
+.statement-preview .preview-old {
+  color: #d58a91;
+  text-decoration: line-through;
+  text-decoration-color: rgba(213, 138, 145, 0.6);
+}
+
+.statement-preview .preview-arrow {
+  color: #6b7688;
+}
+
+.statement-preview .preview-new {
+  color: #9fd08a;
+}
+
 .run-confirmation footer {
   display: flex;
   justify-content: flex-end;

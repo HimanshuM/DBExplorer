@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"dbx/internal/domain"
+	"dbx/internal/sqlsafety"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 )
@@ -69,10 +71,28 @@ func (qr *QueryRunner) DryRun(ctx context.Context, database string, statements [
 func dryRunStatement(ctx context.Context, tx pgx.Tx, statement string) domain.DryRunResult {
 	statement = strings.TrimSpace(strings.TrimRight(strings.TrimSpace(statement), ";"))
 
+	// 0. An UPDATE of a table with a key: the rows before and after.
+	var beforeErr error
+	if table, ref, ok := sqlsafety.UpdateTarget(statement); ok {
+		var result domain.DryRunResult
+		result, beforeErr = withSavepoint(ctx, tx, func() (domain.DryRunResult, error) {
+			return dryRunUpdateBeforeAfter(ctx, tx, statement, table, ref)
+		})
+		if beforeErr == nil {
+			return result
+		}
+		if isTimeout(beforeErr) {
+			return estimate(ctx, tx, statement, "The dry run timed out, because another session holds locks on these rows or the statement is slow. Showing the planner's estimate instead.")
+		}
+	}
+
 	// 1. Preview: wrap it so the affected rows come back (needs RETURNING support).
 	if result, err := withSavepoint(ctx, tx, func() (domain.DryRunResult, error) {
 		return dryRunWithPreview(ctx, tx, statement)
 	}); err == nil {
+		if errors.Is(beforeErr, errNoKey) {
+			result.Note = "The table has no primary key (or unique index on NOT NULL columns) to match rows by, so only the new values are shown."
+		}
 		return result
 	} else if isTimeout(err) {
 		return estimate(ctx, tx, statement, "The dry run timed out, because another session holds locks on these rows or the statement is slow. Showing the planner's estimate instead.")
@@ -131,6 +151,85 @@ func dryRunWithPreview(ctx context.Context, tx pgx.Tx, statement string) (domain
 			result.RowsAffected = total
 		}
 		result.PreviewRows = append(result.PreviewRows, cloneRow(normalizeRow(values[1:], typeNames)))
+	}
+	if err := rows.Err(); err != nil {
+		return domain.DryRunResult{}, err
+	}
+	return result, nil
+}
+
+// errNoKey: the table has no key to match old rows to new ones by.
+var errNoKey = errors.New("the table has no primary key or unique index on NOT NULL columns")
+
+// dryRunUpdateBeforeAfter runs the UPDATE in a data-modifying CTE and joins its
+// new rows back to the table by its key. The main query sees the table as it
+// was before the CTE changed it, so the join yields the old values.
+func dryRunUpdateBeforeAfter(ctx context.Context, tx pgx.Tx, statement, table, ref string) (domain.DryRunResult, error) {
+	var key []string
+	err := tx.QueryRow(ctx, `
+select array(select a.attname from unnest(i.indkey) with ordinality k(attnum, n)
+             join pg_attribute a on a.attrelid = i.indrelid and a.attnum = k.attnum order by k.n)
+from pg_index i
+where i.indrelid = $1::regclass and i.indisunique and i.indpred is null and 0 <> all (i.indkey)
+  and not exists (select 1 from pg_attribute a
+                  where a.attrelid = i.indrelid and a.attnum = any (i.indkey) and not a.attnotnull)
+order by i.indisprimary desc, i.indnkeyatts
+limit 1`, table).Scan(&key)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && len(key) == 0) {
+		return domain.DryRunResult{}, errNoKey
+	}
+	if err != nil {
+		return domain.DryRunResult{}, err
+	}
+	join := make([]string, len(key))
+	for i, column := range key {
+		quoted := pgx.Identifier{column}.Sanitize()
+		join[i] = fmt.Sprintf("dbx_before.%s = dbx_after.%s", quoted, quoted)
+	}
+	sql := fmt.Sprintf("with dbx_after as (\n%s\nreturning %s.*\n) select count(*) over () as %s, dbx_after.*, dbx_before.* from dbx_after left join %s dbx_before on %s limit %d",
+		statement, ref, dryRunTotalColumn, table, strings.Join(join, " and "), dryRunPreviewRows)
+	rows, err := tx.Query(ctx, sql)
+	if err != nil {
+		return domain.DryRunResult{}, err
+	}
+	defer rows.Close()
+
+	fields := rows.FieldDescriptions()
+	width := (len(fields) - 1) / 2
+	conn := tx.Conn()
+	after := fields[1 : 1+width]
+	schema := buildSchema(after, conn)
+	typeNames := typeNamesForFields(after, conn)
+	result := domain.DryRunResult{Preview: schema, PreviewRows: [][]any{}, PreviewBefore: [][]any{}}
+	keyIndexes := make([]int, 0, len(key))
+	for i, field := range after {
+		if slices.Contains(key, field.Name) {
+			keyIndexes = append(keyIndexes, i)
+		}
+	}
+	for rows.Next() {
+		values, err := rows.Values()
+		if err != nil {
+			return domain.DryRunResult{}, err
+		}
+		if total, ok := values[0].(int64); ok {
+			result.RowsAffected = total
+		}
+		result.PreviewRows = append(result.PreviewRows, cloneRow(normalizeRow(values[1:1+width], typeNames)))
+		before := values[1+width:]
+		// Key columns are NOT NULL, so a NULL key means no old row matched:
+		// the UPDATE changed the key.
+		matched := len(keyIndexes) > 0
+		for _, i := range keyIndexes {
+			if before[i] == nil {
+				matched = false
+			}
+		}
+		if matched {
+			result.PreviewBefore = append(result.PreviewBefore, cloneRow(normalizeRow(before, typeNames)))
+		} else {
+			result.PreviewBefore = append(result.PreviewBefore, nil)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return domain.DryRunResult{}, err

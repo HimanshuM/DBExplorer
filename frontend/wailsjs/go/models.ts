@@ -353,6 +353,7 @@ export namespace domain {
 	    note?: string;
 	    preview: ResultSchema;
 	    previewRows: any[][];
+	    previewBefore?: any[][];
 	    error?: string;
 	
 	    static createFrom(source: any = {}) {
@@ -366,6 +367,7 @@ export namespace domain {
 	        this.note = source["note"];
 	        this.preview = this.convertValues(source["preview"], ResultSchema);
 	        this.previewRows = source["previewRows"];
+	        this.previewBefore = source["previewBefore"];
 	        this.error = source["error"];
 	    }
 	

@@ -55,7 +55,11 @@ type DryRunResult struct {
 	Note         string       `json:"note,omitempty"`
 	Preview      ResultSchema `json:"preview"`
 	PreviewRows  [][]any      `json:"previewRows"`
-	Error        string       `json:"error,omitempty"`
+	// For an UPDATE: each preview row's values before the change, matched by
+	// the table's key; a nil row when its key changed too. Empty when the old
+	// values can't be matched (no key, or not a plain UPDATE).
+	PreviewBefore [][]any `json:"previewBefore,omitempty"`
+	Error         string  `json:"error,omitempty"`
 }
 
 // RunCheck is the safety verdict for a RunQueryRequest, computed before it runs.

@@ -114,37 +114,74 @@ function impactText(kind: string, dryRun: domain.DryRunResult) {
 }
 
 function PreviewTable({ dryRun }: { dryRun: domain.DryRunResult }) {
-  const columns = dryRun.preview.columns.slice(0, PREVIEW_COLUMN_LIMIT);
-  const hiddenColumns = dryRun.preview.columns.length - columns.length;
+  const before = dryRun.previewBefore?.length ? dryRun.previewBefore : null;
+  const changed = (rowIndex: number, columnIndex: number) => {
+    const old = before?.[rowIndex];
+    return Boolean(old) && !samePreviewValue(old![columnIndex], dryRun.previewRows[rowIndex][columnIndex]);
+  };
+  // With old values, show the columns that change (and the first one, which
+  // usually names the row) rather than the first few.
+  let columnIndexes = dryRun.preview.columns.map((_, index) => index);
+  let hiddenNote = '';
+  if (before) {
+    const changing = columnIndexes.filter((index) => index === 0
+      || dryRun.previewRows.some((_, rowIndex) => changed(rowIndex, index)));
+    const unchanged = columnIndexes.length - changing.length;
+    columnIndexes = changing;
+    hiddenNote = unchanged > 0 ? ` (${unchanged} unchanged ${unchanged === 1 ? 'column' : 'columns'} not shown)` : '';
+  }
+  const hiddenColumns = columnIndexes.length - PREVIEW_COLUMN_LIMIT;
+  columnIndexes = columnIndexes.slice(0, PREVIEW_COLUMN_LIMIT);
+  if (hiddenColumns > 0) {
+    hiddenNote = ` (${hiddenColumns} more columns not shown)`;
+  }
   const shownRows = dryRun.previewRows.length;
   return (
-    <div className="statement-preview">
+    <div className={`statement-preview${before ? ' with-before' : ''}`}>
       <div className="statement-preview-caption">
         {shownRows < dryRun.rowsAffected ? `First ${shownRows} affected rows` : 'Affected rows'}
-        {hiddenColumns > 0 && ` (${hiddenColumns} more columns not shown)`}
+        {before && ', old → new values'}
+        {hiddenNote}
       </div>
       <div className="statement-preview-scroll">
         <table>
           <thead>
             <tr>
-              {columns.map((column, columnIndex) => (
-                <th key={columnIndex}>{column.name}</th>
+              {columnIndexes.map((columnIndex) => (
+                <th key={columnIndex}>{dryRun.preview.columns[columnIndex].name}</th>
               ))}
             </tr>
           </thead>
           <tbody>
-            {dryRun.previewRows.map((row, rowIndex) => (
-              <tr key={rowIndex}>
-                {columns.map((_, columnIndex) => (
-                  <td key={columnIndex}>{formatPreviewCell(row[columnIndex])}</td>
-                ))}
-              </tr>
-            ))}
+            {dryRun.previewRows.map((row, rowIndex) => {
+              const keyChanged = Boolean(before) && !before![rowIndex];
+              return (
+                <tr key={rowIndex} title={keyChanged ? 'This row\'s key changes too, so its old values could not be matched: new values only.' : undefined}>
+                  {columnIndexes.map((columnIndex) => (
+                    <td key={columnIndex}>
+                      {changed(rowIndex, columnIndex) ? (
+                        <>
+                          <span className="preview-old">{formatPreviewCell(before![rowIndex]![columnIndex])}</span>
+                          <span className="preview-arrow" aria-label="becomes"> → </span>
+                          <span className="preview-new">{formatPreviewCell(row[columnIndex])}</span>
+                        </>
+                      ) : (
+                        <span className={keyChanged ? 'preview-new' : undefined}>{formatPreviewCell(row[columnIndex])}</span>
+                      )}
+                    </td>
+                  ))}
+                </tr>
+              );
+            })}
           </tbody>
         </table>
       </div>
     </div>
   );
+}
+
+function samePreviewValue(a: unknown, b: unknown) {
+  return JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 }
 
 function formatPreviewCell(value: unknown) {

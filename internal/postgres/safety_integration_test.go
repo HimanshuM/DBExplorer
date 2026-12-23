@@ -4,6 +4,7 @@ package postgres
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -106,6 +107,55 @@ func TestSafetyAgainstRealPostgres(t *testing.T) {
 		}
 	})
 
+	t.Run("dry run of an UPDATE shows the rows before and after", func(t *testing.T) {
+		conn := connectTest(t, env)
+		if _, err := conn.Exec(ctx, `create table "Odd Notes" (id int, note text)
+			; insert into "Odd Notes" values (1, 'a'), (2, 'b')
+			; create table keyed (code text primary key, n int)
+			; insert into keyed values ('x', 1), ('y', 2)`); err != nil {
+			t.Fatal(err)
+		}
+		results, err := qr.DryRun(ctx, env.Profile.Database, []string{
+			"update items i set v = v * 10 from (select 3 as id) s where i.id = s.id",
+			"update keyed set code = code || '2', n = n + 1 where code = 'x'", // changes its key
+			`update "Odd Notes" set note = 'z' where id = 1`,                  // no key
+		})
+		if err != nil {
+			t.Fatalf("DryRun: %v", err)
+		}
+		for i, result := range results {
+			if result.Error != "" || result.RowsAffected != 1 {
+				t.Fatalf("statement %d: %+v", i, result)
+			}
+		}
+
+		withFrom := results[0]
+		if cols := withFrom.Preview.Columns; len(cols) != 2 || cols[0].Name != "id" || cols[1].Name != "v" {
+			t.Fatalf("expected only the table's columns, got %+v", cols)
+		}
+		if len(withFrom.PreviewBefore) != 1 || withFrom.PreviewBefore[0] == nil {
+			t.Fatalf("expected the old row, got %+v", withFrom.PreviewBefore)
+		}
+		before, after := withFrom.PreviewBefore[0][1], withFrom.PreviewRows[0][1]
+		if fmt.Sprint(after) != fmt.Sprint(toInt(before)*10) {
+			t.Fatalf("expected the new value to be ten times the old one: before %v, after %v", before, after)
+		}
+
+		keyChanged := results[1]
+		if len(keyChanged.PreviewBefore) != 1 || keyChanged.PreviewBefore[0] != nil {
+			t.Fatalf("a changed key can't be matched to its old row: %+v", keyChanged.PreviewBefore)
+		}
+
+		noKey := results[2]
+		if noKey.PreviewBefore != nil || !strings.Contains(noKey.Note, "no primary key") || len(noKey.PreviewRows) != 1 {
+			t.Fatalf("expected new values only with a note, got %+v", noKey)
+		}
+		var note string
+		if err := conn.QueryRow(ctx, `select note from "Odd Notes" where id = 1`).Scan(&note); err != nil || note != "a" {
+			t.Fatalf("dry run was not rolled back: %q, %v", note, err)
+		}
+	})
+
 	t.Run("dry run of a statement that cannot return rows", func(t *testing.T) {
 		results, err := qr.DryRun(ctx, env.Profile.Database, []string{
 			"merge into items t using (select 1 as id) s on t.id = s.id when matched then update set v = 7",
@@ -154,4 +204,16 @@ func TestSafetyAgainstRealPostgres(t *testing.T) {
 			t.Fatalf("lock timeout did not bound the dry run: took %s", elapsed)
 		}
 	})
+}
+
+func toInt(value any) int64 {
+	switch v := value.(type) {
+	case int64:
+		return v
+	case int32:
+		return int64(v)
+	case float64:
+		return int64(v)
+	}
+	return 0
 }
