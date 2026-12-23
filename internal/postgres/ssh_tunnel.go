@@ -26,11 +26,22 @@ const (
 
 // tunnels shares one SSH client per tunnel setting: every connection of a
 // profile (sessions, the explorer, cancel requests) is a channel over it.
-var tunnels = &sshTunnels{clients: make(map[string]*ssh.Client)}
+var tunnels = &sshTunnels{clients: make(map[string]*sshTunnel)}
+
+// sshIdleTimeout is how long an SSH client stays open with no connection
+// through it. A tunnel whose settings changed, or whose profile was deleted,
+// is closed this way once its last connection ends.
+var sshIdleTimeout = 2 * time.Minute
 
 type sshTunnels struct {
 	mu      sync.Mutex
-	clients map[string]*ssh.Client
+	clients map[string]*sshTunnel
+}
+
+type sshTunnel struct {
+	client *ssh.Client
+	open   int
+	idle   *time.Timer
 }
 
 // HostKeyError says the SSH server's host key isn't trusted: unknown, or
@@ -52,17 +63,19 @@ func (e *HostKeyError) Error() string {
 // it) through the profile's tunnel.
 func sshDialer(profile domain.ConnProfile) func(ctx context.Context, network, addr string) (net.Conn, error) {
 	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		key := tunnelKey(profile)
 		for attempt := 0; ; attempt++ {
-			client, err := tunnels.client(ctx, profile)
+			client, err := tunnels.acquire(ctx, key, profile)
 			if err != nil {
 				return nil, err
 			}
 			conn, err := client.DialContext(ctx, "tcp", addr)
 			if err == nil {
-				return conn, nil
+				return &tunnelConn{Conn: conn, release: func() { tunnels.release(key, client) }}, nil
 			}
+			tunnels.release(key, client)
 			// A client that died since it was cached: drop it and try once more.
-			tunnels.drop(profile, client)
+			tunnels.drop(key, client)
 			if attempt > 0 || ctx.Err() != nil {
 				return nil, fmt.Errorf("open a tunnel to %s through SSH: %w", addr, err)
 			}
@@ -70,29 +83,71 @@ func sshDialer(profile domain.ConnProfile) func(ctx context.Context, network, ad
 	}
 }
 
-func (t *sshTunnels) client(ctx context.Context, profile domain.ConnProfile) (*ssh.Client, error) {
-	key := tunnelKey(profile)
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if client, ok := t.clients[key]; ok {
-		return client, nil
-	}
-	client, err := dialSSH(ctx, profile)
-	if err != nil {
-		return nil, err
-	}
-	t.clients[key] = client
-	go t.keepAlive(key, client)
-	return client, nil
+// tunnelConn is a connection through a tunnel; closing it lets the tunnel go
+// idle.
+type tunnelConn struct {
+	net.Conn
+	once    sync.Once
+	release func()
 }
 
-func (t *sshTunnels) drop(profile domain.ConnProfile, client *ssh.Client) {
-	key := tunnelKey(profile)
+func (c *tunnelConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(c.release)
+	return err
+}
+
+// acquire returns the client for key, dialing it if needed, and counts one
+// more connection on it until release.
+func (t *sshTunnels) acquire(ctx context.Context, key string, profile domain.ConnProfile) (*ssh.Client, error) {
 	t.mu.Lock()
-	if t.clients[key] == client {
-		delete(t.clients, key)
+	defer t.mu.Unlock()
+	tunnel, ok := t.clients[key]
+	if !ok {
+		client, err := dialSSH(ctx, profile)
+		if err != nil {
+			return nil, err
+		}
+		tunnel = &sshTunnel{client: client}
+		t.clients[key] = tunnel
+		go t.keepAlive(key, client)
 	}
-	t.mu.Unlock()
+	tunnel.open++
+	if tunnel.idle != nil {
+		tunnel.idle.Stop()
+		tunnel.idle = nil
+	}
+	return tunnel.client, nil
+}
+
+// release counts one connection fewer on client, and closes the client after
+// sshIdleTimeout once none is left.
+func (t *sshTunnels) release(key string, client *ssh.Client) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	tunnel, ok := t.clients[key]
+	if !ok || tunnel.client != client {
+		return
+	}
+	tunnel.open--
+	if tunnel.open > 0 {
+		return
+	}
+	tunnel.idle = time.AfterFunc(sshIdleTimeout, func() {
+		t.mu.Lock()
+		current, ok := t.clients[key]
+		if !ok || current != tunnel || tunnel.open > 0 {
+			t.mu.Unlock()
+			return
+		}
+		delete(t.clients, key)
+		t.mu.Unlock()
+		_ = client.Close()
+	})
+}
+
+func (t *sshTunnels) drop(key string, client *ssh.Client) {
+	t.forget(key, client)
 	_ = client.Close()
 }
 
@@ -123,7 +178,10 @@ func (t *sshTunnels) keepAlive(key string, client *ssh.Client) {
 
 func (t *sshTunnels) forget(key string, client *ssh.Client) {
 	t.mu.Lock()
-	if t.clients[key] == client {
+	if tunnel, ok := t.clients[key]; ok && tunnel.client == client {
+		if tunnel.idle != nil {
+			tunnel.idle.Stop()
+		}
 		delete(t.clients, key)
 	}
 	t.mu.Unlock()

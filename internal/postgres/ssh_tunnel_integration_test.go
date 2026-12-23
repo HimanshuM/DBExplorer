@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+	"time"
 
 	"dbx/internal/domain"
 
@@ -192,4 +193,57 @@ func TestSSHTunnelReachesPostgres(t *testing.T) {
 			t.Fatalf("connect with a key: %v", err)
 		}
 	})
+}
+
+func (t *sshTunnels) count() int {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return len(t.clients)
+}
+
+func TestSSHTunnelClosesWhenIdle(t *testing.T) {
+	env := startTestPostgres(t)
+	t.Setenv("HOME", t.TempDir())
+	previous := sshIdleTimeout
+	sshIdleTimeout = 300 * time.Millisecond
+	t.Cleanup(func() { sshIdleTimeout = previous })
+
+	sshHost, sshPort, fingerprint := startSSHServer(t, nil)
+	profile := env.Profile
+	profile.SSH = domain.SSHTunnel{Enabled: true, Host: sshHost, Port: sshPort, User: "tunnel", Auth: domain.SSHAuthPassword, HostKey: fingerprint}
+	profile = profile.WithOption(domain.SSHSecretOption, "ssh-pass")
+	// Let tunnels from other tests close first.
+	time.Sleep(2 * sshIdleTimeout)
+	before := tunnels.count()
+
+	cfg, err := buildConnConfig(profile, profile.Database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := pgx.ConnectConfig(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("connect through the tunnel: %v", err)
+	}
+	time.Sleep(3 * sshIdleTimeout)
+	if got := tunnels.count(); got != before+1 {
+		t.Fatalf("a tunnel in use must stay open: %d clients, expected %d", got, before+1)
+	}
+	var one int
+	if err := conn.QueryRow(context.Background(), "select 1").Scan(&one); err != nil {
+		t.Fatalf("query through the tunnel after a wait: %v", err)
+	}
+
+	_ = conn.Close(context.Background())
+	deadline := time.Now().Add(5 * time.Second)
+	for tunnels.count() != before {
+		if time.Now().After(deadline) {
+			t.Fatalf("the idle tunnel was not closed: %d clients, expected %d", tunnels.count(), before)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	// The next connection dials a new tunnel.
+	if err := connectThrough(t, profile); err != nil {
+		t.Fatalf("connect after the tunnel closed: %v", err)
+	}
 }
