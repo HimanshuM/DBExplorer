@@ -241,6 +241,24 @@ function objectTabFromWorkspace(saved: domain.WorkspaceObjectTab): ObjectInfoTab
 }
 
 /** One line on how a run ended: its error, its command tag, or its row count. */
+/**
+ * Loads the saved workspace, trying again a few times: at start-up the
+ * backend may not answer yet (e.g. while it restarts).
+ */
+async function loadWorkspaceWithRetries(canceled: () => boolean) {
+  const delays = [300, 1000, 2500];
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await LoadWorkspace();
+    } catch (err) {
+      if (attempt >= delays.length || canceled()) {
+        throw err;
+      }
+      await new Promise((resolve) => window.setTimeout(resolve, delays[attempt]));
+    }
+  }
+}
+
 function lastRunSummary(summary: domain.JobSummary) {
   if (summary.status !== 'succeeded') {
     return summary.error?.message || summary.status;
@@ -805,7 +823,7 @@ export default function App() {
         // Profiles too, to drop tabs of deleted connections; fetched together so
         // the whole workspace is restored in one go (a click can't be undone by a late part).
         const [workspace, savedProfiles] = await Promise.all([
-          LoadWorkspace(),
+          loadWorkspaceWithRetries(() => canceled),
           ListProfiles().catch(() => [] as domain.ConnProfile[]),
         ]);
         if (canceled) {
@@ -848,11 +866,14 @@ export default function App() {
         }
         setObjectTabs(restoredObjectTabs);
         setActivityTabs(restoredActivityTabs);
-      } catch (err) {
-        showErrorToast(`Could not restore saved scripts: ${formatError(err)}`);
-      } finally {
+        // Saving starts only once the saved workspace is in: saving before
+        // would write the empty start-up state over it.
         if (!canceled) {
           workspaceLoadedRef.current = true;
+        }
+      } catch (err) {
+        if (!canceled) {
+          showErrorToast(`Could not restore your open tabs: ${formatError(err)}. They are kept as saved: tab changes in this window won't be saved until it restarts.`);
         }
       }
     }
