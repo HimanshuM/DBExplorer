@@ -10,7 +10,8 @@ import (
 )
 
 type Explorer struct {
-	profile domain.ConnProfile
+	profile   domain.ConnProfile
+	lockNames lockRelationNames
 }
 
 func NewExplorer(profile domain.ConnProfile) *Explorer {

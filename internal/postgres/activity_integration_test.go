@@ -86,3 +86,48 @@ func TestActivityShowsBlockingAndSignalsWork(t *testing.T) {
 		t.Fatalf("signaling a missing PID should fail")
 	}
 }
+
+func TestActivityNamesLockedRelationsInOtherDatabases(t *testing.T) {
+	env := startTestPostgres(t)
+	ctx := context.Background()
+	open := func(database string) *pgx.Conn {
+		cfg, err := buildConnConfig(env.Profile, database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, err := pgx.ConnectConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close(context.Background()) })
+		return conn
+	}
+	if _, err := open(env.Profile.Database).Exec(ctx, "create database other_db"); err != nil {
+		t.Fatal(err)
+	}
+	other := open("other_db")
+	if _, err := other.Exec(ctx, "create schema sales; create table sales.elsewhere (id int)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := other.Exec(ctx, "begin; lock table sales.elsewhere in share mode"); err != nil {
+		t.Fatal(err)
+	}
+
+	explorer := NewExplorer(env.Profile)
+	snapshot, err := explorer.Activity(ctx, env.Profile.Database)
+	if err != nil {
+		t.Fatalf("Activity: %v", err)
+	}
+	found := false
+	for _, lock := range snapshot.Locks {
+		if lock.PID == int(other.PgConn().PID()) && lock.Mode == "ShareLock" {
+			if lock.Database != "other_db" || lock.Relation != "sales.elsewhere" {
+				t.Fatalf("expected sales.elsewhere in other_db, got %+v", lock)
+			}
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("the share lock in other_db is missing: %+v", snapshot.Locks)
+	}
+}

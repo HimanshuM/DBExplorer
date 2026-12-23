@@ -39,7 +39,8 @@ type ActivityLock struct {
 	LockType string `json:"lockType"`
 	Mode     string `json:"mode"`
 	Granted  bool   `json:"granted"`
-	// The locked relation's name, when it is in the snapshot's database.
+	// The locked relation's name, or its OID when its database could not
+	// be asked.
 	Relation string `json:"relation"`
 	Database string `json:"database"`
 	// The transaction ID or virtual transaction ID, for those lock types.
