@@ -150,6 +150,11 @@ try {
         await page.locator(arg()).first().hover({ timeout: 5000 });
         await page.waitForTimeout(200);
         break;
+      case 'rclicksel':
+        // Right-clicks the first element matching a selector, with the real mouse (focus moves there).
+        await page.locator(arg()).first().click({ button: 'right', timeout: 5000 });
+        await page.waitForTimeout(300);
+        break;
       case 'clicksel':
         // Clicks the first element matching a CSS selector, with the real mouse.
         await page.locator(arg()).first().click({ timeout: 5000 });

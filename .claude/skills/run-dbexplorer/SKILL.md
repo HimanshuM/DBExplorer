@@ -117,6 +117,7 @@ npx -y -p playwright@1.62.1 node .claude/skills/run-dbexplorer/driver.mjs \
 | `dblclick <text>` | double-click the first visible element with exactly that text, e.g. a grid cell to edit it |
 | `keys <text>` | type text into whatever has focus, e.g. an open grid cell editor |
 | `hover <selector>` | move the mouse over the first element matching a Playwright selector, e.g. `".pte-row >> nth=2"` |
+| `rclicksel <selector>` | right-click it the same way, e.g. a grid cell, to open the grid's menu. Prefer it to dispatching a `contextmenu` event: that leaves focus where it was (often the editor), which a real right-click doesn't |
 | `clicksel <selector>` | click the first element matching a selector with the real mouse, e.g. a grid cell's `.cell-link-button` |
 | `press <key>` | key press, e.g. `Escape` |
 | `scroll <dy>` | mouse-wheel over the results region |
