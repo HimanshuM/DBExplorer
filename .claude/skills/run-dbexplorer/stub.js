@@ -61,10 +61,31 @@
       ServerInfo: () => ({ version: 'PostgreSQL 16.4', user: 'postgres' }),
       ListSchemas: () => [{ name: 'public' }],
       ListSchemaObjects: () => [],
+      GetForeignKeyLinks: () => [],
+    },
+    SnippetAPI: {
+      ListSnippets: () => [],
+      SaveSnippet: (snippet) => snippet,
+      DeleteSnippet: () => null,
     },
     ScriptAPI: {
-      LoadWorkspace: () => ({ tabs: [], activeTabId: '' }),
-      SaveWorkspace: () => null,
+      // window.__STUB_WORKSPACE_FAILURES: how many LoadWorkspace calls fail
+      // first, as when the backend is still starting. window.__stubSaves
+      // counts the saves, to check that a failed load never saves.
+      LoadWorkspace: () => {
+        window.__stubLoads = (window.__stubLoads || 0) + 1;
+        if (window.__stubLoads <= (window.__STUB_WORKSPACE_FAILURES || 0)) {
+          throw new Error('backend not ready');
+        }
+        return {
+          tabs: [{ id: 'query_1', title: 'Saved tab', sql: 'select 42', savedSql: 'select 42', profileId: 'stub', database: 'postgres' }],
+          activeTabId: 'query_1',
+        };
+      },
+      SaveWorkspace: () => {
+        window.__stubSaves = (window.__stubSaves || 0) + 1;
+        return null;
+      },
       SaveScript: (req) => ({ path: req.path || '/tmp/stub-query.sql', title: req.title || 'Query 1' }),
     },
     QueryAPI: {
@@ -105,6 +126,7 @@
       GetJob: () => null,
       CancelJob: () => null,
       DisposeJob: () => null,
+      RollbackAllTransactions: () => null,
     },
   };
 

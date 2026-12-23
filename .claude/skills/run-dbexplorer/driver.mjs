@@ -23,6 +23,7 @@
 //                 backend (URL defaults to http://localhost:34115)
 //   CONNECTION    name of the connection `connect` clicks (default "Stub DB")
 //   STUB_ENV      environment of the stub connection: dev (default), staging or prod
+//   STUB_WORKSPACE_FAILURES  how many LoadWorkspace calls fail first (stub mode)
 //   VIEWPORT      window size, default 1500x900
 //   BROWSER       chromium (default) or webkit, the engine of the real app window
 import fs from 'node:fs';
@@ -72,11 +73,16 @@ page.on('console', (m) => {
 });
 if (!REAL) {
   await page.addInitScript({
-    content: `window.__STUB_ROW_COUNT=${Number(process.env.ROWS) || 500};\nwindow.__STUB_ENVIRONMENT=${JSON.stringify(process.env.STUB_ENV || 'dev')};\n${fs.readFileSync(path.join(here, 'stub.js'), 'utf8')}`,
+    content: `window.__STUB_ROW_COUNT=${Number(process.env.ROWS) || 500};\nwindow.__STUB_ENVIRONMENT=${JSON.stringify(process.env.STUB_ENV || 'dev')};\nwindow.__STUB_WORKSPACE_FAILURES=${Number(process.env.STUB_WORKSPACE_FAILURES) || 0};\n${fs.readFileSync(path.join(here, 'stub.js'), 'utf8')}`,
   });
 }
 await page.goto(URL);
-await page.locator('.app-shell').waitFor({ timeout: 15000 });
+await page.locator('.app-shell').waitFor({ timeout: 15000 }).catch(async (err) => {
+  // Say why the app didn't show.
+  console.log(`the app did not load at ${URL}:\n${problems.join('\n') || '(no page errors)'}`);
+  await browser.close();
+  throw err;
+});
 // The tree (and so the connection's name) is hidden in narrow windows; don't insist on it.
 await page.getByText(CONNECTION).first().waitFor({ timeout: 5000 }).catch(() => {});
 console.log(`loaded ${URL}`);

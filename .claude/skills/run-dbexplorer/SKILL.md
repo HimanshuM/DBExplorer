@@ -124,7 +124,7 @@ npx -y -p playwright@1.62.1 node .claude/skills/run-dbexplorer/driver.mjs \
 | `wait <ms>` | sleep |
 | `eval <js>` | evaluate in the page and print the JSON result |
 
-Env: `STACKS=1` (print each page error's stack), `REAL=1` (no stub; `URL` defaults to `http://localhost:34115`), `CONNECTION` (connection name `connect` clicks, default `Stub DB`), `URL` (default `http://localhost:5177`), `SHOTS`, `ROWS` (stub row count, default 500), `STUB_ENV` (`dev`, `staging` or `prod` for the stub connection), `VIEWPORT` (e.g. `980x700`; default `1500x900`), `BROWSER` (`chromium` or `webkit`), `HEADED=1`.
+Env: `STACKS=1` (print each page error's stack), `REAL=1` (no stub; `URL` defaults to `http://localhost:34115`), `CONNECTION` (connection name `connect` clicks, default `Stub DB`), `URL` (default `http://localhost:5177`), `SHOTS`, `ROWS` (stub row count, default 500), `STUB_ENV` (`dev`, `staging` or `prod` for the stub connection), `STUB_WORKSPACE_FAILURES` (how many `LoadWorkspace` calls fail first, as while the backend starts; the stub counts saves in `window.__stubSaves`), `VIEWPORT` (e.g. `980x700`; default `1500x900`), `BROWSER` (`chromium` or `webkit`), `HEADED=1`.
 
 ### Testing in WebKit
 
