@@ -192,3 +192,41 @@ func TestSSHSecretIsKeptInTheKeyringLikeThePassword(t *testing.T) {
 		t.Fatalf("deleting the profile should remove its SSH secret, got %v", err)
 	}
 }
+
+func TestMigratePlaintextPasswordsMovesTheSSHSecretToo(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "profiles.json")
+	fileStore := NewFileProfileStore(path)
+	withBoth := postgresProfile("both", "db-pass").WithOption(domain.SSHSecretOption, "ssh-pass")
+	sshOnly := postgresProfile("ssh_only", "").WithOption(domain.SSHSecretOption, "only-ssh")
+	if err := fileStore.SaveProfiles(context.Background(), []domain.ConnProfile{withBoth, sshOnly}); err != nil {
+		t.Fatal(err)
+	}
+	profiles, err := fileStore.LoadProfiles(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	secretStore := secrets.NewMemoryStore()
+
+	migrated, err := MigratePlaintextPasswords(context.Background(), profiles, fileStore, secretStore)
+	if err != nil || migrated != 3 {
+		t.Fatalf("expected 3 migrated, got %d, %v", migrated, err)
+	}
+	for key, want := range map[string]string{
+		"both":                          "db-pass",
+		domain.SSHSecretKey("both"):     "ssh-pass",
+		domain.SSHSecretKey("ssh_only"): "only-ssh",
+	} {
+		if got, _ := secretStore.Get(key); got != want {
+			t.Fatalf("keyring %q: expected %q, got %q", key, want, got)
+		}
+	}
+	if _, err := secretStore.Get("ssh_only"); !errors.Is(err, secrets.ErrNotFound) {
+		t.Fatalf("no database password should be stored for ssh_only, got %v", err)
+	}
+	data, _ := os.ReadFile(path)
+	for _, secret := range []string{"db-pass", "ssh-pass", "only-ssh"} {
+		if strings.Contains(string(data), secret) {
+			t.Fatalf("%q still in profile file:\n%s", secret, data)
+		}
+	}
+}

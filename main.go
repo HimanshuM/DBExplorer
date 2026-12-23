@@ -83,9 +83,9 @@ func buildAPIs(app *App) (*api.ConnectionAPI, *api.QueryAPI, *api.ExplorerAPI, *
 		profiles = make(map[domain.ConnProfileID]domain.ConnProfile)
 	}
 	if migrated, err := service.MigratePlaintextPasswords(context.Background(), profiles, profileStore, secretStore); err != nil {
-		log.Printf("moved %d saved passwords to the keyring, then stopped: %v", migrated, err)
+		log.Printf("moved %d saved secrets to the keyring, then stopped: %v", migrated, err)
 	} else if migrated > 0 {
-		log.Printf("moved %d saved passwords from the profile file to the keyring", migrated)
+		log.Printf("moved %d saved secrets from the profile file to the keyring", migrated)
 	}
 
 	queryService := service.NewQueryService(registry, profiles)

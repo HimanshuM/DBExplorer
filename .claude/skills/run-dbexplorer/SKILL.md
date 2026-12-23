@@ -47,7 +47,7 @@ REAL=1 CONNECTION="Grid Test" npx -y -p playwright@1.62.1 node .claude/skills/ru
 
 To edit a connection, open its context menu and use the dialog: `rclick "Grid Test" click "Edit connection…" fill Password <new> click Save`. The menu labels end in a real ellipsis (`…`), not three dots.
 
-The first build takes a few minutes. On startup the app moves the profile's plaintext password into the OS keyring (service `db-explorer`, key = profile ID), and the log says `moved 1 saved passwords from the profile file to the keyring`. `wails dev` also opens a desktop window if a display is available.
+The first build takes a few minutes. On startup the app moves the profile's plaintext password into the OS keyring (service `db-explorer`, key = profile ID), and the log says `moved 1 saved secrets from the profile file to the keyring` (an SSH password or passphrase in the file moves too, under `<profile ID>:ssh`). `wails dev` also opens a desktop window if a display is available.
 
 To stop everything and delete the test keyring entry:
 

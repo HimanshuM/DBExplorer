@@ -9,40 +9,46 @@ import (
 	"dbx/internal/secrets"
 )
 
-// MigratePlaintextPasswords moves passwords found in the profiles (as loaded
-// from the profile file) into secretStore, strips them from the profiles map,
-// and rewrites the profile file. Each password is read back from the store
+// MigratePlaintextPasswords moves the secrets found in the profiles (as
+// loaded from the profile file) into secretStore: the database password and
+// the SSH password or key passphrase. It strips them from the profiles map
+// and rewrites the profile file. Each secret is read back from the store
 // before it is removed from the profile. It returns how many were migrated.
-// On a store error it stops, keeping the remaining passwords where they are.
+// On a store error it stops, keeping the remaining secrets where they are.
 func MigratePlaintextPasswords(ctx context.Context, profiles map[domain.ConnProfileID]domain.ConnProfile, store ProfileStore, secretStore secrets.Store) (int, error) {
 	ids := make([]string, 0, len(profiles))
-	for id, profile := range profiles {
-		if profile.Password() != "" {
-			ids = append(ids, string(id))
-		}
+	for id := range profiles {
+		ids = append(ids, string(id))
 	}
 	sort.Strings(ids)
 
 	migrated := 0
 	var migrateErr error
+migrate:
 	for _, id := range ids {
-		profile := profiles[domain.ConnProfileID(id)]
-		password := profile.Password()
-		if err := secretStore.Set(id, password); err != nil {
-			migrateErr = fmt.Errorf("save password for profile %q to keyring: %w", id, err)
-			break
+		profileID := domain.ConnProfileID(id)
+		for _, slot := range profileSecrets(profileID) {
+			profile := profiles[profileID]
+			secret := profile.Option(slot.option)
+			if secret == "" {
+				continue
+			}
+			if err := secretStore.Set(slot.keyringKey, secret); err != nil {
+				migrateErr = fmt.Errorf("save %s for profile %q to keyring: %w", slot.what, id, err)
+				break migrate
+			}
+			stored, err := secretStore.Get(slot.keyringKey)
+			if err != nil {
+				migrateErr = fmt.Errorf("read back %s for profile %q from keyring: %w", slot.what, id, err)
+				break migrate
+			}
+			if stored != secret {
+				migrateErr = fmt.Errorf("%s for profile %q read back from keyring does not match", slot.what, id)
+				break migrate
+			}
+			profiles[profileID] = profile.WithoutOption(slot.option)
+			migrated++
 		}
-		stored, err := secretStore.Get(id)
-		if err != nil {
-			migrateErr = fmt.Errorf("read back password for profile %q from keyring: %w", id, err)
-			break
-		}
-		if stored != password {
-			migrateErr = fmt.Errorf("password for profile %q read back from keyring does not match", id)
-			break
-		}
-		profiles[domain.ConnProfileID(id)] = profile.WithoutPassword()
-		migrated++
 	}
 
 	if migrated > 0 {
@@ -51,7 +57,7 @@ func MigratePlaintextPasswords(ctx context.Context, profiles map[domain.ConnProf
 			snapshot = append(snapshot, profile)
 		}
 		if err := store.SaveProfiles(ctx, snapshot); err != nil {
-			return migrated, fmt.Errorf("rewrite profile file without passwords: %w", err)
+			return migrated, fmt.Errorf("rewrite profile file without secrets: %w", err)
 		}
 	}
 	return migrated, migrateErr
