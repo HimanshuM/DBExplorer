@@ -15,6 +15,16 @@ import (
 // Rules: on prod every write needs confirmation; on dev and staging only risky
 // statements do (UPDATE/DELETE without WHERE, TRUNCATE, DROP, ALTER).
 func (s *QueryService) CheckRun(ctx context.Context, req domain.RunQueryRequest) (domain.RunCheck, error) {
+	return s.checkRun(ctx, req, false)
+}
+
+// DryRunQuery is CheckRun with every data-modifying statement dry-run, whether
+// or not the run needs confirmation: the user asked what it would do.
+func (s *QueryService) DryRunQuery(ctx context.Context, req domain.RunQueryRequest) (domain.RunCheck, error) {
+	return s.checkRun(ctx, req, true)
+}
+
+func (s *QueryService) checkRun(ctx context.Context, req domain.RunQueryRequest, dryRun bool) (domain.RunCheck, error) {
 	conn, profile, err := s.getOrOpenConn(ctx, req.ProfileID)
 	if err != nil {
 		return domain.RunCheck{}, err
@@ -42,7 +52,7 @@ func (s *QueryService) CheckRun(ctx context.Context, req domain.RunQueryRequest)
 			check.RequiresConfirmation = true
 		}
 	}
-	if !check.RequiresConfirmation {
+	if !check.RequiresConfirmation && !dryRun {
 		return check, nil
 	}
 

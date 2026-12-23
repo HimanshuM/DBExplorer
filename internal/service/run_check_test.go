@@ -153,3 +153,20 @@ func TestCheckRunReadOnly(t *testing.T) {
 		t.Fatalf("read-only checks must never dry-run, got %+v", runner.calls)
 	}
 }
+
+func TestDryRunQueryDryRunsWithoutConfirmation(t *testing.T) {
+	runner := &dryRunningQueryRunner{}
+	service := newCheckRunService(t, domain.EnvironmentDev, runner)
+	check, err := service.DryRunQuery(context.Background(), domain.RunQueryRequest{ProfileID: "p1", Database: "db", SQL: "insert into t values (1); select 1"})
+	if err != nil {
+		t.Fatalf("DryRunQuery: %v", err)
+	}
+	if check.RequiresConfirmation || len(runner.calls) != 1 || check.Statements[0].DryRun == nil || check.Statements[1].DryRun != nil {
+		t.Fatalf("expected the insert dry-run without confirmation, got %+v (calls %+v)", check, runner.calls)
+	}
+
+	readOnly, err := service.DryRunQuery(context.Background(), domain.RunQueryRequest{ProfileID: "p1", Database: "db", SQL: "delete from t", ReadOnly: true})
+	if err != nil || !readOnly.BlockedByReadOnly || len(runner.calls) != 1 {
+		t.Fatalf("a read-only tab must not dry-run writes: %+v, %v (calls %+v)", readOnly, err, runner.calls)
+	}
+}

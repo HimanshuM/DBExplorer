@@ -18,6 +18,10 @@ export function DisposeJob(arg1, arg2) {
   return window['go']['api']['QueryAPI']['DisposeJob'](arg1, arg2);
 }
 
+export function DryRunQuery(arg1) {
+  return window['go']['api']['QueryAPI']['DryRunQuery'](arg1);
+}
+
 export function GetJob(arg1, arg2) {
   return window['go']['api']['QueryAPI']['GetJob'](arg1, arg2);
 }

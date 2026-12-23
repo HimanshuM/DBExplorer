@@ -25,6 +25,7 @@ import {
   FileCode2,
   FileUp,
   GitCommitHorizontal,
+  FlaskConical,
   ListTree,
   Undo2,
   Lock,
@@ -55,6 +56,7 @@ import {
   CancelJob,
   CheckRun,
   CommitTransaction,
+  DryRunQuery,
   DisposeJob,
   GetJob,
   GetResultSchema,
@@ -522,6 +524,7 @@ export default function App() {
   const handleRunInNewResultTabRef = useRef<() => void>(() => { });
   const handleRunScriptRef = useRef<() => void>(() => { });
   const handleExplainRef = useRef<(kind: 'plan' | 'analyze') => void>(() => { });
+  const handleDryRunRef = useRef<() => void>(() => { });
 
   const activeTab = useMemo(
     () => tabs.find((tab) => tab.id === activeTabID) ?? tabs[0],
@@ -1889,6 +1892,14 @@ export default function App() {
       contextMenuOrder: 2,
       run: () => handleExplainRef.current('analyze'),
     });
+    mountedEditor.addAction({
+      id: 'db-explorer.dry-run',
+      label: 'Dry run (rolled back)',
+      keybindings: [KeyMod.CtrlCmd | KeyMod.Shift | KeyCode.KeyD],
+      contextMenuGroupId: '0_run',
+      contextMenuOrder: 3,
+      run: () => handleDryRunRef.current(),
+    });
     const formatEditorRange = (
       codeEditor: editor.ICodeEditor,
       range: IRange,
@@ -2617,7 +2628,10 @@ export default function App() {
    * the result shows as a plan. 'analyze' executes the statement, so it is checked and
    * confirmed like any run of it.
    */
-  async function executeQuery(openInNewResultTab: boolean, wholeScript = false, explain?: 'plan' | 'analyze', rerunSQL?: string) {
+  // action: 'plan' and 'analyze' explain the statement; 'dry-run' shows what
+  // the writes would do (rolled back), then runs them if the user says so.
+  async function executeQuery(openInNewResultTab: boolean, wholeScript = false, action?: 'plan' | 'analyze' | 'dry-run', rerunSQL?: string) {
+    const explain = action === 'plan' || action === 'analyze' ? action : undefined;
     const profile = selectedProfile;
     const tab = activeTab;
     const editorText = editorRef.current?.getModel()?.getValue() ?? tab?.sql ?? '';
@@ -2720,7 +2734,7 @@ export default function App() {
     setCheckingRunTabID(tab.id);
     let check: domain.RunCheck;
     try {
-      check = await CheckRun(request);
+      check = await (action === 'dry-run' ? DryRunQuery(request) : CheckRun(request));
     } catch (err) {
       updateTab(tab.id, {
         activeResultTabID: '',
@@ -2735,13 +2749,33 @@ export default function App() {
     if (check.blockedByReadOnly) {
       updateTab(tab.id, {
         activeResultTabID: '',
-        error: 'This query modifies data, and this Prod tab is read-only. Turn on "Allow writes" in the toolbar to run it.',
+        error: `This query modifies data, and this Prod tab is read-only. Turn on "Allow writes" in the toolbar to ${action === 'dry-run' ? 'dry-run' : 'run'} it.`,
       });
       setResultsPaneOpen(true);
       return;
     }
 
-    if (check.requiresConfirmation) {
+    if (action === 'dry-run') {
+      if (!check.statements.some((statement) => statement.write)) {
+        updateTab(tab.id, {
+          activeResultTabID: '',
+          error: 'Nothing to dry-run: this query doesn\'t change any data. Run it as usual.',
+        });
+        setResultsPaneOpen(true);
+        return;
+      }
+      // The dialog shows what the run would do, so it stands in for the confirmation.
+      const confirmed = await confirmRun({
+        check,
+        profileName: profile.name || profile.id,
+        database,
+        dryRun: true,
+        inTransaction: Boolean(tab.transaction),
+      });
+      if (!confirmed) {
+        return;
+      }
+    } else if (check.requiresConfirmation) {
       const confirmed = await confirmRun({ check, profileName: profile.name || profile.id, database });
       if (!confirmed) {
         return;
@@ -2897,6 +2931,12 @@ export default function App() {
 
   handleExplainRef.current = (kind) => {
     void executeQuery(false, false, kind);
+  };
+
+  handleDryRunRef.current = () => {
+    if (!activeTab?.running) {
+      void executeQuery(false, false, 'dry-run');
+    }
   };
 
   // "Select first 100 rows" opens a tab and runs it once the editor shows it.
@@ -3646,6 +3686,7 @@ export default function App() {
       },
       { id: 'explain', group: 'Query', label: 'Explain the statement', shortcut: 'Ctrl+E', icon: ListTree, disabledReason: runDisabledReason || undefined, run: () => handleExplainRef.current('plan') },
       { id: 'explain-analyze', group: 'Query', label: 'Explain Analyze the statement (runs it)', shortcut: 'Ctrl+Shift+E', icon: ListTree, disabledReason: runDisabledReason || undefined, run: () => handleExplainRef.current('analyze') },
+      { id: 'dry-run', group: 'Query', label: 'Dry run: show what the statement would change, then roll back', shortcut: 'Ctrl+Shift+D', icon: FlaskConical, disabledReason: runDisabledReason || undefined, run: () => handleDryRunRef.current() },
       {
         id: 'manual-commit', group: 'Query',
         label: activeTab?.manualCommit ? 'Switch to auto-commit' : 'Switch to manual commit',

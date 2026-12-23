@@ -25,6 +25,12 @@ func (a *QueryAPI) CheckRun(req domain.RunQueryRequest) (domain.RunCheck, error)
 	return a.service.CheckRun(context.Background(), req)
 }
 
+// DryRunQuery is CheckRun with every data-modifying statement dry-run (in a
+// transaction that is rolled back), whether or not the run needs confirmation.
+func (a *QueryAPI) DryRunQuery(req domain.RunQueryRequest) (domain.RunCheck, error) {
+	return a.service.DryRunQuery(context.Background(), req)
+}
+
 // CommitTransaction commits a manual-commit transaction and closes its session.
 func (a *QueryAPI) CommitTransaction(profileID domain.ConnProfileID, sessionID domain.SessionID) error {
 	return a.service.EndTransaction(context.Background(), profileID, sessionID, true)

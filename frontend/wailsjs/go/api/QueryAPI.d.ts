@@ -10,6 +10,8 @@ export function CommitTransaction(arg1:domain.ConnProfileID,arg2:domain.SessionI
 
 export function DisposeJob(arg1:domain.ConnProfileID,arg2:domain.JobID):Promise<void>;
 
+export function DryRunQuery(arg1:domain.RunQueryRequest):Promise<domain.RunCheck>;
+
 export function GetJob(arg1:domain.ConnProfileID,arg2:domain.JobID):Promise<domain.JobSummary>;
 
 export function GetResultSchema(arg1:domain.ConnProfileID,arg2:domain.GetResultSchemaRequest):Promise<domain.ResultSchema>;

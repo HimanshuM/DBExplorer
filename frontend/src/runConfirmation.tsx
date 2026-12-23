@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import { AlertTriangle, FlaskConical } from 'lucide-react';
 import { domain } from '../wailsjs/go/models';
 import { EnvironmentBadge, environmentLabel, type Environment } from './environment';
 
@@ -7,6 +7,10 @@ export type RunConfirmationRequest = {
   check: domain.RunCheck;
   profileName: string;
   database: string;
+  // Asked for by the user (Dry run) rather than required before a run.
+  dryRun?: boolean;
+  // The tab has an open manual-commit transaction, which the dry run can't see.
+  inTransaction?: boolean;
 };
 
 const PREVIEW_COLUMN_LIMIT = 8;
@@ -55,27 +59,36 @@ export function RunConfirmationDialog({
     <div className="modal-backdrop" role="presentation">
       <div className={`run-confirmation env-${environment}`} role="alertdialog" aria-modal="true" aria-labelledby="run-confirmation-title">
         <header>
-          <AlertTriangle size={18} strokeWidth={2} />
+          {request.dryRun ? <FlaskConical size={18} strokeWidth={2} /> : <AlertTriangle size={18} strokeWidth={2} />}
           <h2 id="run-confirmation-title">
-            Confirm changes on {request.profileName}
+            {request.dryRun ? `Dry run on ${request.profileName}` : `Confirm changes on ${request.profileName}`}
           </h2>
           <EnvironmentBadge environment={environment} />
         </header>
-        <p className="run-confirmation-intro">
-          {writes.length === 1 ? 'This query modifies' : `These ${writes.length} statements modify`} the{' '}
-          <strong>{request.database}</strong> database on a {environmentLabel(environment)} connection.
-          Row counts come from a dry run that was rolled back.
-        </p>
+        {request.dryRun ? (
+          <p className="run-confirmation-intro">
+            Nothing was changed: {writes.length === 1 ? 'the statement' : `the ${writes.length} statements`} ran in a
+            transaction on the <strong>{request.database}</strong> database that was rolled back. Sequences still
+            advance and triggers still run in a dry run.
+            {request.inTransaction && ' The dry run used its own session, so it doesn\'t see the uncommitted changes in this tab\'s transaction.'}
+          </p>
+        ) : (
+          <p className="run-confirmation-intro">
+            {writes.length === 1 ? 'This query modifies' : `These ${writes.length} statements modify`} the{' '}
+            <strong>{request.database}</strong> database on a {environmentLabel(environment)} connection.
+            Row counts come from a dry run that was rolled back.
+          </p>
+        )}
 
         <ol className="run-confirmation-statements">
           {writes.map((statement) => (
-            <StatementSummary key={statement.index} statement={statement} />
+            <StatementSummary key={statement.index} statement={statement} dryRunMode={Boolean(request.dryRun)} />
           ))}
         </ol>
 
         <footer>
           <button type="button" ref={cancelRef} onClick={onCancel}>
-            Cancel
+            {request.dryRun ? 'Close' : 'Cancel'}
           </button>
           <button type="button" className="danger" onClick={onConfirm}>
             {environment === 'prod' ? 'Run on Prod' : 'Run'}
@@ -86,7 +99,7 @@ export function RunConfirmationDialog({
   );
 }
 
-function StatementSummary({ statement }: { statement: domain.StatementCheck }) {
+function StatementSummary({ statement, dryRunMode }: { statement: domain.StatementCheck; dryRunMode: boolean }) {
   const dryRun = statement.dryRun;
   return (
     <li className={statement.risky ? 'risky' : ''}>
@@ -96,6 +109,9 @@ function StatementSummary({ statement }: { statement: domain.StatementCheck }) {
         {statement.reason && <span className="statement-reason">{statement.reason}</span>}
       </div>
       <pre className="statement-sql">{statement.text}</pre>
+      {!dryRun && dryRunMode && (
+        <div className="statement-note">Not dry-run: only INSERT, UPDATE, DELETE and MERGE are. Running it really changes the database.</div>
+      )}
       {dryRun?.error && <div className="statement-note error">Dry run failed: {dryRun.error}</div>}
       {dryRun?.note && <div className="statement-note">{dryRun.note}</div>}
       {dryRun && dryRun.previewRows.length > 0 && <PreviewTable dryRun={dryRun} />}
