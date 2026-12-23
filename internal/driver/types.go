@@ -86,6 +86,12 @@ type ForeignKeyLinker interface {
 	ForeignKeyLinks(ctx context.Context, database string, tableOIDs []uint32) ([]domain.ForeignKeyLink, error)
 }
 
+// SchemaSnapshotter is implemented by explorers that can read a database's
+// structure for a schema comparison.
+type SchemaSnapshotter interface {
+	SchemaSnapshot(ctx context.Context, database string) (domain.SchemaSnapshot, error)
+}
+
 // CSVCopier is implemented by query runners that can bulk-load CSV text with COPY.
 type CSVCopier interface {
 	CopyCSV(ctx context.Context, database string, copySQL string, data io.Reader, dryRun bool) (int64, error)

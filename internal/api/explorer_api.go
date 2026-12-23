@@ -29,6 +29,12 @@ func (a *ExplorerAPI) GetForeignKeyLinks(profileID domain.ConnProfileID, databas
 	return a.service.ForeignKeyLinks(context.Background(), profileID, database, tableOIDs)
 }
 
+// CompareSchemas compares two databases' schemas, with the script that makes
+// the target's match the source's. Nothing is run.
+func (a *ExplorerAPI) CompareSchemas(req domain.SchemaDiffRequest) (domain.SchemaDiffResult, error) {
+	return a.service.CompareSchemas(context.Background(), req)
+}
+
 // GetActivity lists the server's sessions and locks.
 func (a *ExplorerAPI) GetActivity(profileID domain.ConnProfileID, database string) (domain.ActivitySnapshot, error) {
 	return a.service.Activity(context.Background(), profileID, database)

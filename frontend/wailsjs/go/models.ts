@@ -779,6 +779,24 @@ export namespace domain {
 	        this.summary = source["summary"];
 	    }
 	}
+	export class MigrationStatement {
+	    sql: string;
+	    destructive: boolean;
+	    review: string;
+	    difference: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new MigrationStatement(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sql = source["sql"];
+	        this.destructive = source["destructive"];
+	        this.review = source["review"];
+	        this.difference = source["difference"];
+	    }
+	}
 	export class ObjectDetail {
 	    name: string;
 	    value: string;
@@ -1299,6 +1317,89 @@ export namespace domain {
 	        this.title = source["title"];
 	    }
 	}
+	export class SchemaDiffRequest {
+	    sourceProfileId: string;
+	    sourceDatabase: string;
+	    targetProfileId: string;
+	    targetDatabase: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SchemaDiffRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sourceProfileId = source["sourceProfileId"];
+	        this.sourceDatabase = source["sourceDatabase"];
+	        this.targetProfileId = source["targetProfileId"];
+	        this.targetDatabase = source["targetDatabase"];
+	    }
+	}
+	export class SchemaDifference {
+	    kind: string;
+	    objectType: string;
+	    schema: string;
+	    table: string;
+	    name: string;
+	    details: string[];
+	    source: string;
+	    target: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SchemaDifference(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.kind = source["kind"];
+	        this.objectType = source["objectType"];
+	        this.schema = source["schema"];
+	        this.table = source["table"];
+	        this.name = source["name"];
+	        this.details = source["details"];
+	        this.source = source["source"];
+	        this.target = source["target"];
+	    }
+	}
+	export class SchemaDiffResult {
+	    differences: SchemaDifference[];
+	    statements: MigrationStatement[];
+	    sourceVersion: string;
+	    targetVersion: string;
+	    notCompared: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new SchemaDiffResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.differences = this.convertValues(source["differences"], SchemaDifference);
+	        this.statements = this.convertValues(source["statements"], MigrationStatement);
+	        this.sourceVersion = source["sourceVersion"];
+	        this.targetVersion = source["targetVersion"];
+	        this.notCompared = source["notCompared"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
 	export class ScriptTabState {
 	    id: string;
 	    title: string;
@@ -1345,6 +1446,24 @@ export namespace domain {
 		    return a;
 		}
 	}
+	export class WorkspaceSchemaDiffTab {
+	    sourceProfileId: string;
+	    sourceDatabase: string;
+	    targetProfileId: string;
+	    targetDatabase: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new WorkspaceSchemaDiffTab(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.sourceProfileId = source["sourceProfileId"];
+	        this.sourceDatabase = source["sourceDatabase"];
+	        this.targetProfileId = source["targetProfileId"];
+	        this.targetDatabase = source["targetDatabase"];
+	    }
+	}
 	export class WorkspaceActivityTab {
 	    profileId: string;
 	    database: string;
@@ -1388,6 +1507,7 @@ export namespace domain {
 	    activeTabId: string;
 	    objectTabs?: WorkspaceObjectTab[];
 	    activityTabs?: WorkspaceActivityTab[];
+	    schemaDiffTabs?: WorkspaceSchemaDiffTab[];
 	    activeWorkspaceTabId?: string;
 	
 	    static createFrom(source: any = {}) {
@@ -1400,6 +1520,7 @@ export namespace domain {
 	        this.activeTabId = source["activeTabId"];
 	        this.objectTabs = this.convertValues(source["objectTabs"], WorkspaceObjectTab);
 	        this.activityTabs = this.convertValues(source["activityTabs"], WorkspaceActivityTab);
+	        this.schemaDiffTabs = this.convertValues(source["schemaDiffTabs"], WorkspaceSchemaDiffTab);
 	        this.activeWorkspaceTabId = source["activeWorkspaceTabId"];
 	    }
 	
@@ -1514,6 +1635,7 @@ export namespace domain {
 		    return a;
 		}
 	}
+	
 	
 	
 	

@@ -6,6 +6,10 @@ export function CancelBackend(arg1, arg2, arg3) {
   return window['go']['api']['ExplorerAPI']['CancelBackend'](arg1, arg2, arg3);
 }
 
+export function CompareSchemas(arg1) {
+  return window['go']['api']['ExplorerAPI']['CompareSchemas'](arg1);
+}
+
 export function GetActivity(arg1, arg2) {
   return window['go']['api']['ExplorerAPI']['GetActivity'](arg1, arg2);
 }

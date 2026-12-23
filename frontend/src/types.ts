@@ -99,6 +99,23 @@ export type ActivityTab = {
   title: string;
 };
 
+/** One side of a schema comparison. */
+export type SchemaDiffSide = { profileID: string; database: string };
+
+export type SchemaDiffTab = {
+  id: string;
+  title: string;
+  source: SchemaDiffSide;
+  target: SchemaDiffSide;
+  running: boolean;
+  error: string;
+  result: domain.SchemaDiffResult | null;
+  /** When the result was read, for the script's header. */
+  comparedAt: number;
+  /** The source and target the result compared. */
+  resultFor: string;
+};
+
 export type ObjectInfoSection = 'overview' | 'ddl' | 'columns' | 'indexes' | 'foreignKeys' | 'references' | 'values' | 'usedBy' | 'functions' | 'data';
 
 export type ObjectInfoTab = {

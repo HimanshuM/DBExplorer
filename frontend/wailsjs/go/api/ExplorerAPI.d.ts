@@ -4,6 +4,8 @@ import {domain} from '../models';
 
 export function CancelBackend(arg1:domain.ConnProfileID,arg2:string,arg3:number):Promise<void>;
 
+export function CompareSchemas(arg1:domain.SchemaDiffRequest):Promise<domain.SchemaDiffResult>;
+
 export function GetActivity(arg1:domain.ConnProfileID,arg2:string):Promise<domain.ActivitySnapshot>;
 
 export function GetForeignKeyLinks(arg1:domain.ConnProfileID,arg2:string,arg3:Array<number>):Promise<Array<domain.ForeignKeyLink>>;

@@ -41,13 +41,23 @@ type WorkspaceActivityTab struct {
 	Database  string        `json:"database"`
 }
 
+// WorkspaceSchemaDiffTab is a Schema diff tab's choice of databases; its
+// result isn't kept.
+type WorkspaceSchemaDiffTab struct {
+	SourceProfileID ConnProfileID `json:"sourceProfileId"`
+	SourceDatabase  string        `json:"sourceDatabase"`
+	TargetProfileID ConnProfileID `json:"targetProfileId"`
+	TargetDatabase  string        `json:"targetDatabase"`
+}
+
 type ScriptWorkspace struct {
 	Tabs        []ScriptTabState `json:"tabs"`
 	ActiveTabID string           `json:"activeTabId"`
 	// Tabs other than scripts, and which tab of any kind was in front.
-	ObjectTabs           []WorkspaceObjectTab   `json:"objectTabs,omitempty"`
-	ActivityTabs         []WorkspaceActivityTab `json:"activityTabs,omitempty"`
-	ActiveWorkspaceTabID string                 `json:"activeWorkspaceTabId,omitempty"`
+	ObjectTabs           []WorkspaceObjectTab     `json:"objectTabs,omitempty"`
+	ActivityTabs         []WorkspaceActivityTab   `json:"activityTabs,omitempty"`
+	SchemaDiffTabs       []WorkspaceSchemaDiffTab `json:"schemaDiffTabs,omitempty"`
+	ActiveWorkspaceTabID string                   `json:"activeWorkspaceTabId,omitempty"`
 }
 
 type SaveScriptRequest struct {

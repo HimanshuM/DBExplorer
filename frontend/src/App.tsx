@@ -26,6 +26,7 @@ import {
   FileUp,
   GitCommitHorizontal,
   FlaskConical,
+  GitCompareArrows,
   ListTree,
   Undo2,
   Lock,
@@ -68,6 +69,7 @@ import {
 } from '../wailsjs/go/api/QueryAPI';
 import { CloseTransactionDialog, TransactionControls } from './transactionControls';
 import { ActivityView } from './activityView';
+import { SchemaDiffView } from './schemaDiffView';
 import { ImportDialog, type ImportTarget } from './importDialog';
 import {
   DeleteProfile,
@@ -147,6 +149,8 @@ import {
   type JobResultSetEvent,
   type ActivityTab,
   type ObjectInfoTab,
+  type SchemaDiffSide,
+  type SchemaDiffTab,
   type ProfileFormState,
   type QueryResultTab,
   type ResultState,
@@ -257,6 +261,20 @@ async function loadWorkspaceWithRetries(canceled: () => boolean) {
       await new Promise((resolve) => window.setTimeout(resolve, delays[attempt]));
     }
   }
+}
+
+function newSchemaDiffTab(number: number, source: SchemaDiffSide, target: SchemaDiffSide): SchemaDiffTab {
+  return {
+    id: `schema-diff:${number}`,
+    title: number === 1 ? 'Schema diff' : `Schema diff ${number}`,
+    source,
+    target,
+    running: false,
+    error: '',
+    result: null,
+    comparedAt: 0,
+    resultFor: '',
+  };
 }
 
 function lastRunSummary(summary: domain.JobSummary) {
@@ -457,6 +475,10 @@ export default function App() {
   const [activityTabs, setActivityTabs] = useState<ActivityTab[]>([]);
   const activityTabsRef = useRef<ActivityTab[]>([]);
   activityTabsRef.current = activityTabs;
+  const [schemaDiffTabs, setSchemaDiffTabs] = useState<SchemaDiffTab[]>([]);
+  const schemaDiffTabsRef = useRef<SchemaDiffTab[]>([]);
+  schemaDiffTabsRef.current = schemaDiffTabs;
+  const schemaDiffCounterRef = useRef(0);
   const confirmResolveRef = useRef<((confirmed: boolean) => void) | null>(null);
   // Each script tab's editor cursor, selection and scroll (Monaco view state, as JSON).
   // Kept out of React state: it changes on every keystroke and only matters on remount.
@@ -559,8 +581,14 @@ export default function App() {
   );
 
   const activeActivityTab = activityTabs.find((tab) => tab.id === activeWorkspaceTabID) ?? null;
-  const activeWorkspaceIsQuery = !activeObjectTab && !activeActivityTab;
-  const activeProfileID = activeObjectTab?.node.profileID || activeActivityTab?.profileID || activeTab?.profileID || selectedProfileID;
+  const activeSchemaDiffTab = schemaDiffTabs.find((tab) => tab.id === activeWorkspaceTabID) ?? null;
+  // What of the Schema diff tabs is saved (not their results).
+  const schemaDiffPickersKey = schemaDiffTabs
+    .map((tab) => [tab.id, tab.source.profileID, tab.source.database, tab.target.profileID, tab.target.database].join('/'))
+    .join('|');
+  const activeWorkspaceIsQuery = !activeObjectTab && !activeActivityTab && !activeSchemaDiffTab;
+  const activeProfileID = activeObjectTab?.node.profileID || activeActivityTab?.profileID || activeSchemaDiffTab?.target.profileID
+    || activeTab?.profileID || selectedProfileID;
 
   const selectedProfile = useMemo(
     () => profiles.find((profile) => profile.id === activeProfileID) ?? null,
@@ -570,7 +598,8 @@ export default function App() {
   // A tab's open transaction lives on one connection and database: switching would strand it.
   const connectionPickerDisabled = !activeWorkspaceIsQuery || activeTab?.running || profiles.length === 0 || Boolean(activeTab?.transaction);
   const databaseOptionsState = activeProfileID ? databaseOptionsByProfileID[activeProfileID] : undefined;
-  const selectedDatabase = activeObjectTab?.node.database || activeActivityTab?.database || activeTab?.database || selectedProfile?.database || '';
+  const selectedDatabase = activeObjectTab?.node.database || activeActivityTab?.database || activeSchemaDiffTab?.target.database
+    || activeTab?.database || selectedProfile?.database || '';
   const databaseOptions = useMemo(() => {
     const databaseNames = databaseOptionsState?.databases ?? [];
     return uniqueStrings([selectedDatabase, selectedProfile?.database ?? '', ...databaseNames]);
@@ -852,13 +881,23 @@ export default function App() {
             database: saved.database,
             title: `Activity: ${knownProfiles.get(saved.profileId)}`,
           }));
+        // A side whose connection is gone comes back empty.
+        const keepSide = (profileID: string, database: string): SchemaDiffSide => (
+          knownProfiles.has(profileID) ? { profileID, database } : { profileID: '', database: '' }
+        );
+        const restoredSchemaDiffTabs = (workspace.schemaDiffTabs ?? []).map((saved, index) => newSchemaDiffTab(
+          index + 1,
+          keepSide(saved.sourceProfileId, saved.sourceDatabase),
+          keepSide(saved.targetProfileId, saved.targetDatabase),
+        ));
+        schemaDiffCounterRef.current = restoredSchemaDiffTabs.length;
 
         if (restoredTabs.length > 0) {
           const activeID = restoredTabs.some((tab) => tab.id === workspace.activeTabId)
             ? workspace.activeTabId
             : restoredTabs[0].id;
           const front = workspace.activeWorkspaceTabId;
-          const frontIsOther = Boolean(front) && [...restoredObjectTabs, ...restoredActivityTabs].some((tab) => tab.id === front);
+          const frontIsOther = Boolean(front) && [...restoredObjectTabs, ...restoredActivityTabs, ...restoredSchemaDiffTabs].some((tab) => tab.id === front);
           setTabs(restoredTabs);
           setActiveTabID(activeID);
           setActiveWorkspaceTabID(frontIsOther ? front! : activeID);
@@ -866,6 +905,7 @@ export default function App() {
         }
         setObjectTabs(restoredObjectTabs);
         setActivityTabs(restoredActivityTabs);
+        setSchemaDiffTabs(restoredSchemaDiffTabs);
         // Saving starts only once the saved workspace is in: saving before
         // would write the empty start-up state over it.
         if (!canceled) {
@@ -911,6 +951,12 @@ export default function App() {
           dataFilter: tab.dataFilter,
         })),
         activityTabs: activityTabsRef.current.map((tab) => ({ profileId: tab.profileID, database: tab.database })),
+        schemaDiffTabs: schemaDiffTabsRef.current.map((tab) => ({
+          sourceProfileId: tab.source.profileID,
+          sourceDatabase: tab.source.database,
+          targetProfileId: tab.target.profileID,
+          targetDatabase: tab.target.database,
+        })),
         activeWorkspaceTabId: activeWorkspaceTabIDRef.current,
       });
       void SaveWorkspace(workspace).catch((err) => {
@@ -925,7 +971,7 @@ export default function App() {
         workspaceSaveTimeoutRef.current = null;
       }
     };
-  }, [tabs, activeTabID, objectTabs, activityTabs, activeWorkspaceTabID, workspaceSaveRequest]);
+  }, [tabs, activeTabID, objectTabs, activityTabs, schemaDiffPickersKey, activeWorkspaceTabID, workspaceSaveRequest]);
 
   useEffect(() => {
     if (!workspaceLoadedRef.current) {
@@ -2333,6 +2379,7 @@ export default function App() {
       ...tabsRef.current.map((tab) => tab.id),
       ...objectTabsRef.current.map((tab) => tab.id),
       ...activityTabsRef.current.map((tab) => tab.id),
+      ...schemaDiffTabsRef.current.map((tab) => tab.id),
     ];
     if (tabIDs.length <= 1) {
       return;
@@ -2470,6 +2517,26 @@ export default function App() {
       ]);
     }
     setActiveWorkspaceTabID(id);
+  }
+
+  /** Opens a Schema diff tab, comparing from source (when given). */
+  function openSchemaDiffTab(source?: SchemaDiffSide) {
+    schemaDiffCounterRef.current += 1;
+    const tab = newSchemaDiffTab(schemaDiffCounterRef.current, source ?? { profileID: '', database: '' }, { profileID: '', database: '' });
+    setSchemaDiffTabs((current) => [...current, tab]);
+    setActiveWorkspaceTabID(tab.id);
+  }
+
+  function updateSchemaDiffTab(tabID: string, change: Partial<SchemaDiffTab>) {
+    setSchemaDiffTabs((current) => current.map((tab) => (tab.id === tabID ? { ...tab, ...change } : tab)));
+  }
+
+  function closeSchemaDiffTab(tabID: string) {
+    const remaining = schemaDiffTabsRef.current.filter((candidate) => candidate.id !== tabID);
+    setSchemaDiffTabs(remaining);
+    if (activeWorkspaceTabIDRef.current === tabID) {
+      setActiveWorkspaceTabID(activeTabIDRef.current || remaining[0]?.id || '');
+    }
   }
 
   function closeActivityTab(tabID: string) {
@@ -3547,6 +3614,7 @@ export default function App() {
         return [
           { label: 'New query', icon: SquarePen, onSelect: () => openQueryTab(node.profileID, profile?.database ?? '') },
           { label: 'Show activity', icon: Activity, onSelect: () => openActivityTab(node.profileID) },
+          { label: 'Compare schema with…', icon: GitCompareArrows, onSelect: () => openSchemaDiffTab({ profileID: node.profileID, database: profile?.database ?? '' }) },
           refresh,
           { kind: 'separator' },
           { label: 'Edit connection…', icon: Pencil, disabled: !profile || busy, onSelect: () => profile && handleEditProfile(profile) },
@@ -3558,7 +3626,10 @@ export default function App() {
         return [
           { label: 'New query', icon: SquarePen, onSelect: () => openQueryTab(node.profileID, database) },
           ...(node.kind === 'database'
-            ? [{ label: 'Show activity', icon: Activity, onSelect: () => openActivityTab(node.profileID, database) }]
+            ? [
+              { label: 'Show activity', icon: Activity, onSelect: () => openActivityTab(node.profileID, database) },
+              { label: 'Compare schema with…', icon: GitCompareArrows, onSelect: () => openSchemaDiffTab({ profileID: node.profileID, database }) },
+            ]
             : []),
           refresh,
         ];
@@ -3796,7 +3867,13 @@ export default function App() {
       {
         id: 'close-tab', group: 'Tabs', label: 'Close tab', shortcut: 'Ctrl+W', icon: X,
         disabledReason: tabs.length <= 1 && activeWorkspaceIsQuery ? 'The last query tab stays open.' : undefined,
-        run: () => (activeObjectTab ? closeObjectTab(activeObjectTab.id) : activeActivityTab ? closeActivityTab(activeActivityTab.id) : closeEditorTab(activeTabID)),
+        run: () => (activeObjectTab
+          ? closeObjectTab(activeObjectTab.id)
+          : activeActivityTab
+            ? closeActivityTab(activeActivityTab.id)
+            : activeSchemaDiffTab
+              ? closeSchemaDiffTab(activeSchemaDiffTab.id)
+              : closeEditorTab(activeTabID)),
       },
       { id: 'next-tab', group: 'Tabs', label: 'Next tab', shortcut: 'Ctrl+Tab', icon: ChevronsRight, run: () => cycleWorkspaceTab(1) },
       { id: 'previous-tab', group: 'Tabs', label: 'Previous tab', shortcut: 'Ctrl+Shift+Tab', icon: ChevronsLeft, run: () => cycleWorkspaceTab(-1) },
@@ -3845,6 +3922,10 @@ export default function App() {
         id: 'activity', group: 'Connection', label: profileName ? `Show activity on "${profileName}"` : 'Show server activity', icon: Activity,
         disabledReason: selectedProfile ? undefined : 'Pick a connection first.',
         run: () => selectedProfile && openActivityTab(selectedProfile.id, selectedDatabase),
+      },
+      {
+        id: 'schema-diff', group: 'Connection', label: 'Compare schemas (schema diff)', icon: GitCompareArrows,
+        run: () => openSchemaDiffTab(selectedProfile ? { profileID: selectedProfile.id, database: selectedDatabase } : undefined),
       },
       { id: 'add-connection', group: 'Connection', label: 'Add connection…', icon: Plus, run: () => handleAddConnection() },
       {
@@ -4450,6 +4531,37 @@ export default function App() {
                 </span>
               </button>
             ))}
+            {schemaDiffTabs.map((tab) => (
+              <button
+                type="button"
+                key={tab.id}
+                title="Compare two databases' schemas"
+                className={tab.id === activeWorkspaceTabID ? 'tab active object-tab' : 'tab object-tab'}
+                onClick={() => setActiveWorkspaceTabID(tab.id)}
+              >
+                <span className="tab-icon"><GitCompareArrows size={15} strokeWidth={1.8} /></span>
+                <span>{tab.title}</span>
+                <span
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`Close ${tab.title}`}
+                  className="tab-close"
+                  onClick={(event) => {
+                    event.stopPropagation();
+                    closeSchemaDiffTab(tab.id);
+                  }}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      event.stopPropagation();
+                      closeSchemaDiffTab(tab.id);
+                    }
+                  }}
+                >
+                  <X size={13} strokeWidth={2} />
+                </span>
+              </button>
+            ))}
             <button type="button" className="new-tab" onClick={addEditorTab} aria-label="New query tab">
               <Plus size={16} strokeWidth={2} />
             </button>
@@ -4717,7 +4829,16 @@ export default function App() {
           </header>
 
           <section className="editor-region">
-            {activeActivityTab ? (
+            {activeSchemaDiffTab ? (
+              <SchemaDiffView
+                key={activeSchemaDiffTab.id}
+                tab={activeSchemaDiffTab}
+                profiles={profiles}
+                onChange={(change) => updateSchemaDiffTab(activeSchemaDiffTab.id, change)}
+                onOpenScript={(side, sql) => openQueryTab(side.profileID, side.database, sql)}
+                onCopy={(text) => void copyToClipboard(text)}
+              />
+            ) : activeActivityTab ? (
               <ActivityView
                 key={activeActivityTab.id}
                 profileID={activeActivityTab.profileID}
