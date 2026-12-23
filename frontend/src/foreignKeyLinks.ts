@@ -6,10 +6,21 @@ import { quoteIdentifier } from './format';
 /** Where a result's rows were read: links are looked up in that database. */
 export type LinkSource = { profileID: string; database: string };
 
-/** A foreign key whose every column is in the result, by result column index. */
+/**
+ * A foreign key with every column of one of its ends in the result, by
+ * result column index: the referencing columns for a link to the row it
+ * points to, the referenced ones for a link to the rows that point here.
+ */
 export type CellLink = {
   link: domain.ForeignKeyLink;
   columnIndexes: number[];
+};
+
+export type ResultLinks = {
+  /** Per result column: the foreign keys it is part of. */
+  outgoing: Map<number, CellLink[]>;
+  /** The foreign keys into the result's tables. */
+  incoming: CellLink[];
 };
 
 /** The row a link leads to: a table and the WHERE clause that finds the row. */
@@ -33,10 +44,10 @@ function cacheKey(source: LinkSource, tableOID: number) {
 }
 
 /**
- * The foreign keys that can be followed from a result, per result column
- * index. Empty until they are loaded, and for results not read from tables.
+ * The foreign keys that can be followed from a result, both ways. Empty until
+ * they are loaded, and for results not read from tables.
  */
-export function useForeignKeyLinks(source: LinkSource | undefined, schema: domain.ResultSchema): Map<number, CellLink[]> {
+export function useForeignKeyLinks(source: LinkSource | undefined, schema: domain.ResultSchema): ResultLinks {
   const tableOIDs = useMemo(
     () => [...new Set(schema.columns.map((column) => column.sourceTable ?? 0).filter((oid) => oid > 0))].sort((a, b) => a - b),
     [schema.columns],
@@ -70,7 +81,10 @@ export function useForeignKeyLinks(source: LinkSource | undefined, schema: domai
         const fetched = (loaded ?? []).map((link) => domain.ForeignKeyLink.createFrom(link));
         const expires = Date.now() + CACHE_TTL_MS;
         for (const oid of missing) {
-          cache.set(cacheKey(source, oid), { links: fetched.filter((link) => link.tableOid === oid), expires });
+          cache.set(cacheKey(source, oid), {
+            links: fetched.filter((link) => link.tableOid === oid || link.referencedTableOid === oid),
+            expires,
+          });
         }
         if (!cancelled) {
           setLinks({ key: requestKey, links: [...known, ...fetched] });
@@ -87,20 +101,46 @@ export function useForeignKeyLinks(source: LinkSource | undefined, schema: domai
     };
   }, [requestKey]);
 
-  return useMemo(
-    () => cellLinksFor(schema, links.key === requestKey ? links.links : []),
-    [schema, links, requestKey],
-  );
+  return useMemo(() => {
+    const current = uniqueLinks(links.key === requestKey ? links.links : []);
+    return { outgoing: cellLinksFor(schema, current), incoming: referencingLinksFor(schema, current) };
+  }, [schema, links, requestKey]);
+}
+
+/** A link between two tables of the result is cached under both. */
+function uniqueLinks(links: domain.ForeignKeyLink[]) {
+  const seen = new Set<string>();
+  return links.filter((link) => {
+    const key = `${link.tableOid}\u0000${link.name}`;
+    if (seen.has(key)) {
+      return false;
+    }
+    seen.add(key);
+    return true;
+  });
+}
+
+function columnIndexesOf(schema: domain.ResultSchema, tableOID: number, numbers: number[]) {
+  const indexes = numbers.map((number) => schema.columns.findIndex(
+    (column) => column.sourceTable === tableOID && column.sourceColumn === number,
+  ));
+  return indexes.length > 0 && indexes.every((index) => index >= 0) ? indexes : null;
+}
+
+/** The foreign keys into the result's tables whose referenced columns are all in it. */
+export function referencingLinksFor(schema: domain.ResultSchema, links: domain.ForeignKeyLink[]): CellLink[] {
+  return links.flatMap((link) => {
+    const columnIndexes = columnIndexesOf(schema, link.referencedTableOid, link.referencedNumbers ?? []);
+    return columnIndexes ? [{ link, columnIndexes }] : [];
+  });
 }
 
 /** Matches foreign keys to the result columns read from their columns. */
 export function cellLinksFor(schema: domain.ResultSchema, links: domain.ForeignKeyLink[]): Map<number, CellLink[]> {
   const byColumn = new Map<number, CellLink[]>();
   for (const link of links) {
-    const columnIndexes = (link.columns ?? []).map((attnum) => schema.columns.findIndex(
-      (column) => column.sourceTable === link.tableOid && column.sourceColumn === attnum,
-    ));
-    if (columnIndexes.length === 0 || columnIndexes.some((index) => index < 0)) {
+    const columnIndexes = columnIndexesOf(schema, link.tableOid, link.columns ?? []);
+    if (!columnIndexes) {
       continue; // a column of the key isn't in the result
     }
     const cellLink = { link, columnIndexes };
@@ -116,13 +156,22 @@ export function cellLinksFor(schema: domain.ResultSchema, links: domain.ForeignK
  * values (by result column index), or null when a key value is NULL.
  */
 export function referencedRowFilter(cellLink: CellLink, valueAt: (columnIndex: number) => unknown): string | null {
+  return keyFilter(cellLink.link.referencedColumns, cellLink.columnIndexes, valueAt);
+}
+
+/** The WHERE clause that finds the rows pointing to a row, from an incoming link. */
+export function referencingRowsFilter(cellLink: CellLink, valueAt: (columnIndex: number) => unknown): string | null {
+  return keyFilter(cellLink.link.columnNames, cellLink.columnIndexes, valueAt);
+}
+
+function keyFilter(columns: string[], columnIndexes: number[], valueAt: (columnIndex: number) => unknown): string | null {
   const parts: string[] = [];
-  for (let i = 0; i < cellLink.columnIndexes.length; i += 1) {
-    const value = valueAt(cellLink.columnIndexes[i]);
+  for (let i = 0; i < columnIndexes.length; i += 1) {
+    const value = valueAt(columnIndexes[i]);
     if (value === null || value === undefined) {
       return null;
     }
-    const column = cellLink.link.referencedColumns[i];
+    const column = columns[i];
     // A quoted literal takes the column's type, whatever it is.
     parts.push(`${quoteIdentifier(column)} = ${sqlLiteral(value)}`);
   }
@@ -136,4 +185,8 @@ function sqlLiteral(value: unknown) {
 
 export function linkTargetLabel(link: domain.ForeignKeyLink) {
   return `${link.referencedSchema}.${link.referencedTable}`;
+}
+
+export function linkSourceLabel(link: domain.ForeignKeyLink) {
+  return `${link.schema}.${link.table}`;
 }

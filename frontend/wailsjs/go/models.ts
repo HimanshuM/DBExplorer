@@ -434,12 +434,17 @@ export namespace domain {
 	    }
 	}
 	export class ForeignKeyLink {
-	    tableOid: number;
 	    name: string;
+	    tableOid: number;
+	    schema: string;
+	    table: string;
 	    columns: number[];
+	    columnNames: string[];
+	    referencedTableOid: number;
 	    referencedSchema: string;
 	    referencedTable: string;
 	    referencedColumns: string[];
+	    referencedNumbers: number[];
 	
 	    static createFrom(source: any = {}) {
 	        return new ForeignKeyLink(source);
@@ -447,12 +452,17 @@ export namespace domain {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
-	        this.tableOid = source["tableOid"];
 	        this.name = source["name"];
+	        this.tableOid = source["tableOid"];
+	        this.schema = source["schema"];
+	        this.table = source["table"];
 	        this.columns = source["columns"];
+	        this.columnNames = source["columnNames"];
+	        this.referencedTableOid = source["referencedTableOid"];
 	        this.referencedSchema = source["referencedSchema"];
 	        this.referencedTable = source["referencedTable"];
 	        this.referencedColumns = source["referencedColumns"];
+	        this.referencedNumbers = source["referencedNumbers"];
 	    }
 	}
 	export class FunctionInfo {

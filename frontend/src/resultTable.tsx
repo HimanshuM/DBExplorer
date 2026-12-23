@@ -20,6 +20,8 @@ import {
   ForeignKeyLinkContext,
   linkTargetLabel,
   referencedRowFilter,
+  linkSourceLabel,
+  referencingRowsFilter,
   useForeignKeyLinks,
   type CellLink,
   type LinkSource,
@@ -113,7 +115,8 @@ export function ResultTable({
   // Foreign-key cells get a link to the row they point to. The renderers read
   // the links and the opener through refs, like the edits.
   const openLink = useContext(ForeignKeyLinkContext);
-  const cellLinks = useForeignKeyLinks(openLink ? linkSource : undefined, schema);
+  const resultLinks = useForeignKeyLinks(openLink ? linkSource : undefined, schema);
+  const cellLinks = resultLinks.outgoing;
   const linkedColumnsKey = [...cellLinks.keys()].sort((a, b) => a - b).join(',');
   const openCellLinkRef = useRef<(cellLink: CellLink, rowId: string) => void>(() => { });
   openCellLinkRef.current = (cellLink, rowId) => {
@@ -131,6 +134,14 @@ export function ResultTable({
       });
     }
   };
+  /** Opens the rows that point to a row, by its values as loaded (not as edited). */
+  function openReferencingRows(cellLink: CellLink, rowId: string) {
+    const loaded = loadedRowsRef.current.get(rowId);
+    const filter = loaded ? referencingRowsFilter(cellLink, (index) => loaded[index]) : null;
+    if (filter && openLink && linkSource) {
+      openLink({ ...linkSource, schema: cellLink.link.schema, table: cellLink.link.table, filter });
+    }
+  }
   const cellLinksRef = useRef(cellLinks);
   cellLinksRef.current = cellLinks;
 
@@ -340,7 +351,14 @@ export function ResultTable({
         setPanelOpen(!panelOpen);
       },
     };
-    return [showValue, ...linkMenuItems(ctx, columnIndex), ...editMenuItems(ctx), { isSeparator: true }, ...copyMenuItems(ctx, items)];
+    return [
+      showValue,
+      ...linkMenuItems(ctx, columnIndex),
+      ...referencingMenuItems(ctx),
+      ...editMenuItems(ctx),
+      { isSeparator: true },
+      ...copyMenuItems(ctx, items),
+    ];
   }
 
   /** "Open referenced row" for the clicked cell's foreign keys, or else the row's. */
@@ -362,6 +380,35 @@ export function ResultTable({
         : `Open referenced row in ${linkTargetLabel(cellLink.link)} (${cellLink.columnIndexes.map((index) => schema.columns[index].name).join(', ')})`,
       onClick: () => openCellLinkRef.current(cellLink, ctx.rowId),
     }));
+  }
+
+  /** "Show referencing rows": the rows of other tables (or this one) that point to this row. */
+  function referencingMenuItems(ctx: BodyMenuContext): ReactMenuItem[] {
+    const loaded = loadedRowsRef.current.get(ctx.rowId); // a new row has nothing pointing to it yet
+    if (!loaded || resultLinks.incoming.length === 0) {
+      return [];
+    }
+    const followable = resultLinks.incoming.filter((cellLink) => referencingRowsFilter(cellLink, (index) => loaded[index]) !== null);
+    if (followable.length === 0) {
+      return [];
+    }
+    const label = (cellLink: CellLink) => `${linkSourceLabel(cellLink.link)} (${cellLink.link.columnNames.join(', ')})`;
+    if (followable.length === 1) {
+      return [{
+        id: `referencing:${followable[0].link.tableOid}:${followable[0].link.name}`,
+        label: `Show referencing rows in ${label(followable[0])}`,
+        onClick: () => openReferencingRows(followable[0], ctx.rowId),
+      }];
+    }
+    return [{
+      id: 'referencing',
+      label: 'Show referencing rows',
+      subMenu: followable.map((cellLink) => ({
+        id: `referencing:${cellLink.link.tableOid}:${cellLink.link.name}`,
+        label: label(cellLink),
+        onClick: () => openReferencingRows(cellLink, ctx.rowId),
+      })),
+    }];
   }
 
   /** Set to NULL, Add row, Delete and Revert, for the clicked or selected rows. */

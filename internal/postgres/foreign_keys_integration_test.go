@@ -55,7 +55,57 @@ func TestForeignKeyLinksFollowResultColumns(t *testing.T) {
 	if single := byColumns["[2]"]; fmt.Sprint(single.ReferencedColumns) != "[id]" {
 		t.Fatalf("customer_id should reference id: %+v", links)
 	}
-	if composite := byColumns["[4 3]"]; fmt.Sprint(composite.ReferencedColumns) != "[code region]" {
+	if composite := byColumns["[4 3]"]; fmt.Sprint(composite.ReferencedColumns) != "[code region]" || fmt.Sprint(composite.ColumnNames) != "[code region]" {
 		t.Fatalf("(code, region) should reference (code, region) in key order: %+v", links)
+	}
+
+	// From the other end: customers is referenced by both keys of orders.
+	conn := connectTest(t, env)
+	var customersOID uint32
+	if err := conn.QueryRow(ctx, "select 'sales.customers'::regclass::oid").Scan(&customersOID); err != nil {
+		t.Fatal(err)
+	}
+	incoming, err := NewExplorer(env.Profile).ForeignKeyLinks(ctx, env.Profile.Database, []uint32{customersOID})
+	if err != nil {
+		t.Fatalf("ForeignKeyLinks: %v", err)
+	}
+	if len(incoming) != 2 {
+		t.Fatalf("expected the 2 foreign keys into customers, got %+v", incoming)
+	}
+	for _, link := range incoming {
+		if link.ReferencedTableOID != customersOID || link.Schema != "public" || link.Table != "orders" || link.TableOID != columns[0].SourceTable {
+			t.Fatalf("unexpected incoming link %+v", link)
+		}
+	}
+}
+
+func TestForeignKeyLinksIntoAPartitionedTableAreListedOnce(t *testing.T) {
+	env := startTestPostgres(t,
+		`create table accounts (id int primary key)`,
+		`create table events (id int, account_id int references accounts (id), at date not null) partition by range (at)`,
+		`create table events_2025 partition of events for values from ('2025-01-01') to ('2026-01-01')`,
+		`create table events_2026 partition of events for values from ('2026-01-01') to ('2027-01-01')`,
+	)
+	ctx := context.Background()
+	conn := connectTest(t, env)
+	var accountsOID, partitionOID uint32
+	if err := conn.QueryRow(ctx, "select 'accounts'::regclass::oid, 'events_2026'::regclass::oid").Scan(&accountsOID, &partitionOID); err != nil {
+		t.Fatal(err)
+	}
+	explorer := NewExplorer(env.Profile)
+	incoming, err := explorer.ForeignKeyLinks(ctx, env.Profile.Database, []uint32{accountsOID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(incoming) != 1 || incoming[0].Table != "events" {
+		t.Fatalf("expected one link from events, got %+v", incoming)
+	}
+	// A partition queried directly still leads to the referenced row.
+	outgoing, err := explorer.ForeignKeyLinks(ctx, env.Profile.Database, []uint32{partitionOID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(outgoing) != 1 || outgoing[0].Table != "events_2026" || outgoing[0].ReferencedTable != "accounts" {
+		t.Fatalf("expected the partition's link to accounts, got %+v", outgoing)
 	}
 }
