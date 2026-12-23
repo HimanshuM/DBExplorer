@@ -145,6 +145,16 @@ try {
         await page.getByText(arg(), { exact: true }).filter({ visible: true }).first().dblclick({ timeout: 5000 });
         await page.waitForTimeout(300);
         break;
+      case 'hover':
+        // A CSS selector (Playwright syntax, e.g. ".pte-row >> nth=2"): moves the real mouse there.
+        await page.locator(arg()).first().hover({ timeout: 5000 });
+        await page.waitForTimeout(200);
+        break;
+      case 'clicksel':
+        // Clicks the first element matching a CSS selector, with the real mouse.
+        await page.locator(arg()).first().click({ timeout: 5000 });
+        await page.waitForTimeout(400);
+        break;
       case 'keys':
         // Types into whatever has focus, e.g. a grid cell editor.
         await page.keyboard.insertText(arg());

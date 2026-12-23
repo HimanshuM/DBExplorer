@@ -116,6 +116,8 @@ npx -y -p playwright@1.62.1 node .claude/skills/run-dbexplorer/driver.mjs \
 | `fill <label> <value>` | type into the form field with that label, e.g. `fill Password secret` |
 | `dblclick <text>` | double-click the first visible element with exactly that text, e.g. a grid cell to edit it |
 | `keys <text>` | type text into whatever has focus, e.g. an open grid cell editor |
+| `hover <selector>` | move the mouse over the first element matching a Playwright selector, e.g. `".pte-row >> nth=2"` |
+| `clicksel <selector>` | click the first element matching a selector with the real mouse, e.g. a grid cell's `.cell-link-button` |
 | `press <key>` | key press, e.g. `Escape` |
 | `scroll <dy>` | mouse-wheel over the results region |
 | `wait <ms>` | sleep |
