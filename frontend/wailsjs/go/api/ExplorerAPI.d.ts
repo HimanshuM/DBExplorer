@@ -6,6 +6,8 @@ export function CancelBackend(arg1:domain.ConnProfileID,arg2:string,arg3:number)
 
 export function GetActivity(arg1:domain.ConnProfileID,arg2:string):Promise<domain.ActivitySnapshot>;
 
+export function GetForeignKeyLinks(arg1:domain.ConnProfileID,arg2:string,arg3:Array<number>):Promise<Array<domain.ForeignKeyLink>>;
+
 export function GetObjectInfo(arg1:domain.ConnProfileID,arg2:string,arg3:string,arg4:string,arg5:domain.ExplorerObjectKind):Promise<domain.ObjectInfo>;
 
 export function GetTableInfo(arg1:domain.ConnProfileID,arg2:string,arg3:string,arg4:string):Promise<domain.TableInfo>;

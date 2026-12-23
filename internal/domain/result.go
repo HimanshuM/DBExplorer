@@ -11,6 +11,10 @@ type ColumnDef struct {
 	Name     string     `json:"name"`
 	Type     ColumnType `json:"type"`
 	Nullable bool       `json:"nullable"`
+	// The table column the values come from as is (Postgres's table OID and
+	// column number), when they do: 0 for expressions and computed columns.
+	SourceTable  uint32 `json:"sourceTable,omitempty"`
+	SourceColumn int    `json:"sourceColumn,omitempty"`
 }
 
 type ResultSchema struct {

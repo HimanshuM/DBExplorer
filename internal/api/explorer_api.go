@@ -23,6 +23,12 @@ func (a *ExplorerAPI) ServerInfo(profileID domain.ConnProfileID) (domain.ServerI
 	return a.service.ServerInfo(context.Background(), profileID)
 }
 
+// GetForeignKeyLinks lists the foreign keys of the tables with these OIDs,
+// for links from result cells to the rows they point to.
+func (a *ExplorerAPI) GetForeignKeyLinks(profileID domain.ConnProfileID, database string, tableOIDs []uint32) ([]domain.ForeignKeyLink, error) {
+	return a.service.ForeignKeyLinks(context.Background(), profileID, database, tableOIDs)
+}
+
 // GetActivity lists the server's sessions and locks.
 func (a *ExplorerAPI) GetActivity(profileID domain.ConnProfileID, database string) (domain.ActivitySnapshot, error) {
 	return a.service.Activity(context.Background(), profileID, database)

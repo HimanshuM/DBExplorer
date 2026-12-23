@@ -64,6 +64,19 @@ type TableForeignKeyInfo struct {
 	Definition        string   `json:"definition"`
 }
 
+// ForeignKeyLink is a foreign key of a table, by column number, so a result
+// column read from that table (ColumnDef.SourceTable/SourceColumn) can lead
+// to the row it points to.
+type ForeignKeyLink struct {
+	TableOID uint32 `json:"tableOid"`
+	Name     string `json:"name"`
+	// The referencing columns' numbers, in key order.
+	Columns           []int    `json:"columns"`
+	ReferencedSchema  string   `json:"referencedSchema"`
+	ReferencedTable   string   `json:"referencedTable"`
+	ReferencedColumns []string `json:"referencedColumns"`
+}
+
 type TableReferenceInfo struct {
 	Name              string   `json:"name"`
 	Schema            string   `json:"schema"`

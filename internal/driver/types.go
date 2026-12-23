@@ -80,6 +80,12 @@ type ActivityProvider interface {
 	SignalBackend(ctx context.Context, database string, pid int, terminate bool) error
 }
 
+// ForeignKeyLinker is implemented by explorers that can list the foreign keys
+// of tables by their OIDs, for links from result cells.
+type ForeignKeyLinker interface {
+	ForeignKeyLinks(ctx context.Context, database string, tableOIDs []uint32) ([]domain.ForeignKeyLink, error)
+}
+
 // CSVCopier is implemented by query runners that can bulk-load CSV text with COPY.
 type CSVCopier interface {
 	CopyCSV(ctx context.Context, database string, copySQL string, data io.Reader, dryRun bool) (int64, error)

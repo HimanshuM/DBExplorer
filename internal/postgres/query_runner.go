@@ -809,7 +809,9 @@ func buildSchema(fields []pgconn.FieldDescription, conn *pgx.Conn) domain.Result
 				IsArray:    false,
 				Nullable:   true,
 			},
-			Nullable: true,
+			Nullable:     true,
+			SourceTable:  f.TableOID,
+			SourceColumn: int(f.TableAttributeNumber),
 		})
 	}
 	return domain.ResultSchema{Columns: columns}

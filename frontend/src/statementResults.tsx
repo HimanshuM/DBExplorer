@@ -67,6 +67,7 @@ export function StatementResults({
           key={current.summary.resultSetId}
           schema={current.schema}
           rows={current.rows}
+          linkSource={job ? { profileID: job.profileId, database: job.database } : undefined}
           onCopyText={onCopyText}
           onShownRowCountChange={onShownRowCountChange}
         />

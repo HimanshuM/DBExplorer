@@ -52,6 +52,7 @@ import { countEdits, editStatements, editTableFor, emptyEdits, hasEdits, keyText
 import { resultRowID } from './resultTable';
 import { explainPlanFromResult, explainSQL } from './explainPlan';
 import { PlanView } from './planView';
+import { ForeignKeyLinkContext, type LinkTarget } from './foreignKeyLinks';
 import {
   CancelJob,
   CheckRun,
@@ -525,6 +526,9 @@ export default function App() {
   const handleRunScriptRef = useRef<() => void>(() => { });
   const handleExplainRef = useRef<(kind: 'plan' | 'analyze') => void>(() => { });
   const handleDryRunRef = useRef<() => void>(() => { });
+  // Stable for the grid's context; it calls the latest openForeignKeyTarget.
+  const openForeignKeyTargetLatestRef = useRef<(target: LinkTarget) => void>(() => { });
+  const openForeignKeyTargetRef = useRef((target: LinkTarget) => openForeignKeyTargetLatestRef.current(target));
 
   const activeTab = useMemo(
     () => tabs.find((tab) => tab.id === activeTabID) ?? tabs[0],
@@ -2933,6 +2937,8 @@ export default function App() {
     void executeQuery(false, false, kind);
   };
 
+  openForeignKeyTargetLatestRef.current = openForeignKeyTarget;
+
   handleDryRunRef.current = () => {
     if (!activeTab?.running) {
       void executeQuery(false, false, 'dry-run');
@@ -3063,6 +3069,64 @@ export default function App() {
     setSelectedProfileID(item.profileID);
     setSelectedExplorerNodeID(node.id);
     openObjectInfoTab(node);
+  }
+
+  /**
+   * Follows a foreign-key link from a result cell: the referenced table's tab,
+   * on its Data section, filtered to the row.
+   */
+  function openForeignKeyTarget(target: LinkTarget) {
+    const node: ExplorerTreeNode = {
+      id: explorerNodeID('object', target.profileID, target.database, target.schema, 'table', target.table),
+      label: target.table,
+      kind: 'table',
+      profileID: target.profileID,
+      database: target.database,
+      schema: target.schema,
+      objectName: target.table,
+      expanded: false,
+      loaded: true,
+      loading: false,
+      children: [],
+    };
+    const tabID = objectInfoTabID(node);
+    const existing = objectTabsRef.current.find((tab) => tab.id === tabID);
+    if (existing && hasEdits(existing.dataEdits)) {
+      setActiveWorkspaceTabID(tabID);
+      showToast(`${target.schema}.${target.table} has changes not applied yet: apply or discard them, then follow the link again.`, 'info');
+      return;
+    }
+    // The tab loads the filtered rows once it shows (and has its info).
+    const data: Partial<ObjectInfoTab> = {
+      section: 'data',
+      dataFilter: target.filter,
+      data: { schema: null, rows: null },
+      dataJob: null,
+      dataActiveJobID: '',
+      dataRunning: false,
+      dataError: '',
+      dataEdits: emptyEdits(),
+      dataEditError: '',
+    };
+    if (existing) {
+      updateObjectTab(tabID, data);
+    } else {
+      setObjectTabs((current) => [...current, {
+        id: tabID,
+        title: target.table,
+        node,
+        section: 'data',
+        state: { loading: true, error: '', info: null },
+        data: { schema: null, rows: null },
+        dataFilter: target.filter,
+        dataJob: null,
+        dataActiveJobID: '',
+        dataRunning: false,
+        dataError: '',
+      }]);
+      void loadObjectInfo(tabID, node);
+    }
+    setActiveWorkspaceTabID(tabID);
   }
 
   function openLinkedObjectInfo(tab: ObjectInfoTab, target: ObjectLinkTarget) {
@@ -4248,6 +4312,7 @@ export default function App() {
   }, [hasActiveJobs]);
 
   return (
+    <ForeignKeyLinkContext.Provider value={openForeignKeyTargetRef.current}>
     <main className={`app-shell${activeEnvironment === 'prod' ? ' env-prod' : ''}`}>
       <header className="app-titlebar">
         <div className="titlebar-left">
@@ -4790,6 +4855,7 @@ export default function App() {
                 <ResultTable
                   schema={visibleResult.schema}
                   rows={visibleResult.rows}
+                  linkSource={visibleJob ? { profileID: visibleJob.profileId, database: visibleJob.database } : undefined}
                   onCopyText={copyResultText}
                   onShownRowCountChange={setVisibleShownRows}
                 />
@@ -5086,5 +5152,6 @@ export default function App() {
         />
       )}
     </main>
+    </ForeignKeyLinkContext.Provider>
   );
 }

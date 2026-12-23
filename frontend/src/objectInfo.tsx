@@ -210,6 +210,7 @@ function ObjectInfoContent({
             schema={shownSchema}
             rows={tab.data.rows}
             sourceTable={{ schema: tab.node.schema, name: tab.node.objectName ?? tab.node.label }}
+            linkSource={{ profileID: tab.node.profileID, database: tab.node.database ?? '' }}
             editing={editTarget && dataEditing ? { edits, columnEditable, onChange: dataEditing.onChange } : undefined}
             onCopyText={onCopyText}
             onShownRowCountChange={setShownRows}

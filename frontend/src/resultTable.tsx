@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type SyntheticEvent } from 'react';
+import { ArrowUpRight } from 'lucide-react';
 import {
   ColumnType,
   Grid,
+  type CellRendererParams,
   themeDark,
   type BodyMenuContext,
   type IGridAPI,
@@ -14,6 +16,14 @@ import { formatDuration } from './format';
 import { ValuePanel, type ValuePanelMode } from './valuePanel';
 import { addRow, deleteRows, editText, isNewRow, revertRows, setCell, type EditValue, type TableEdits } from './tableEdits';
 import { TextCellEditor } from './textCellEditor';
+import {
+  ForeignKeyLinkContext,
+  linkTargetLabel,
+  referencedRowFilter,
+  useForeignKeyLinks,
+  type CellLink,
+  type LinkSource,
+} from './foreignKeyLinks';
 
 const ROW_ID_KEY = '__dbExplorerRowId';
 
@@ -67,6 +77,7 @@ export function ResultTable({
   schema,
   rows,
   sourceTable,
+  linkSource,
   editing,
   onCopyText,
   onShownRowCountChange,
@@ -75,6 +86,8 @@ export function ResultTable({
   rows: domain.GetRowsResponse;
   /** The table the rows come from, when known: INSERT statements then name it. */
   sourceTable?: CopyTable;
+  /** Where the rows were read: foreign-key cells then link to the rows they point to. */
+  linkSource?: LinkSource;
   editing?: GridEditing;
   /** Puts text on the clipboard; `summary` says what was copied, e.g. "3 rows as CSV". */
   onCopyText?: (text: string, summary: string) => void;
@@ -97,6 +110,30 @@ export function ResultTable({
   const editable = Boolean(editing);
   const columnEditableKey = editing?.columnEditable.join(',') ?? '';
 
+  // Foreign-key cells get a link to the row they point to. The renderers read
+  // the links and the opener through refs, like the edits.
+  const openLink = useContext(ForeignKeyLinkContext);
+  const cellLinks = useForeignKeyLinks(openLink ? linkSource : undefined, schema);
+  const linkedColumnsKey = [...cellLinks.keys()].sort((a, b) => a - b).join(',');
+  const openCellLinkRef = useRef<(cellLink: CellLink, rowId: string) => void>(() => { });
+  openCellLinkRef.current = (cellLink, rowId) => {
+    const gridRow = rowData.find((candidate) => candidate[ROW_ID_KEY] === rowId);
+    if (!gridRow || !openLink || !linkSource) {
+      return;
+    }
+    const filter = referencedRowFilter(cellLink, (index) => gridRow[columnKey(index)]);
+    if (filter) {
+      openLink({
+        ...linkSource,
+        schema: cellLink.link.referencedSchema,
+        table: cellLink.link.referencedTable,
+        filter,
+      });
+    }
+  };
+  const cellLinksRef = useRef(cellLinks);
+  cellLinksRef.current = cellLinks;
+
   // The loaded rows, as they came: an edit back to the original value is dropped.
   const loadedRows = useMemo(() => {
     const byID = new Map<string, unknown[]>();
@@ -108,6 +145,7 @@ export function ResultTable({
 
   const columnDefs = useMemo<ReactColDef[]>(() => {
     const columnEditable = columnEditableKey.split(',').map((value) => value === 'true');
+    const linkedColumns = new Set(linkedColumnsKey ? linkedColumnsKey.split(',').map(Number) : []);
     return schema.columns.map((column, columnIndex) => {
       const def: ReactColDef = {
         colId: `result-column-${columnIndex}`,
@@ -122,6 +160,16 @@ export function ResultTable({
           value === undefined && isNewRow(String(row?.id ?? '')) ? 'DEFAULT' : formatCell(value, column.type.category)
         ),
       };
+      if (linkedColumns.has(columnIndex)) {
+        def.cellRenderer = (params: CellRendererParams<GridRow>) => (
+          <LinkedCell
+            params={params}
+            columnIndex={columnIndex}
+            cellLinksRef={cellLinksRef}
+            onOpen={(cellLink) => openCellLinkRef.current(cellLink, params.rowId)}
+          />
+        );
+      }
       if (!editable || !columnEditable[columnIndex]) {
         return def;
       }
@@ -146,7 +194,7 @@ export function ResultTable({
         },
       };
     });
-  }, [schema.columns, editable, columnEditableKey]);
+  }, [schema.columns, editable, columnEditableKey, linkedColumnsKey]);
 
   const rowData = useMemo(() => {
     const loaded = rows.rows.map((row, rowIndex) => {
@@ -292,7 +340,28 @@ export function ResultTable({
         setPanelOpen(!panelOpen);
       },
     };
-    return [showValue, ...editMenuItems(ctx), { isSeparator: true }, ...copyMenuItems(ctx, items)];
+    return [showValue, ...linkMenuItems(ctx, columnIndex), ...editMenuItems(ctx), { isSeparator: true }, ...copyMenuItems(ctx, items)];
+  }
+
+  /** "Open referenced row" for the clicked cell's foreign keys, or else the row's. */
+  function linkMenuItems(ctx: BodyMenuContext, columnIndex: number | null): ReactMenuItem[] {
+    const gridRow = rowData.find((candidate) => candidate[ROW_ID_KEY] === ctx.rowId);
+    if (!gridRow || cellLinks.size === 0) {
+      return [];
+    }
+    const clicked = columnIndex !== null ? cellLinks.get(columnIndex) ?? [] : [];
+    const candidates = clicked.length > 0 ? clicked : [...new Set([...cellLinks.values()].flat())];
+    const followable = candidates.filter((cellLink) => referencedRowFilter(cellLink, (index) => gridRow[columnKey(index)]) !== null);
+    if (followable.length === 0) {
+      return [];
+    }
+    return followable.map((cellLink) => ({
+      id: `openLink:${cellLink.link.name}`,
+      label: followable.length === 1 && clicked.length > 0
+        ? `Open referenced row in ${linkTargetLabel(cellLink.link)}`
+        : `Open referenced row in ${linkTargetLabel(cellLink.link)} (${cellLink.columnIndexes.map((index) => schema.columns[index].name).join(', ')})`,
+      onClick: () => openCellLinkRef.current(cellLink, ctx.rowId),
+    }));
   }
 
   /** Set to NULL, Add row, Delete and Revert, for the clicked or selected rows. */
@@ -518,6 +587,52 @@ export function resultLabel(rows: domain.GetRowsResponse, job?: domain.JobSummar
 /** The grid's ID for a loaded row: its key from the backend, else its position. */
 export function resultRowID(rows: domain.GetRowsResponse, rowIndex: number) {
   return rows.rowKeys?.[rowIndex] || String(rows.start + rowIndex);
+}
+
+/** A foreign-key cell: its value, and a link to the row it points to. */
+function LinkedCell({
+  params,
+  columnIndex,
+  cellLinksRef,
+  onOpen,
+}: {
+  params: CellRendererParams<GridRow>;
+  columnIndex: number;
+  cellLinksRef: { current: Map<number, CellLink[]> };
+  onOpen: (cellLink: CellLink) => void;
+}) {
+  const text = params.valueFormatted ?? formatCell(params.value);
+  const cellLink = cellLinksRef.current.get(columnIndex)?.[0];
+  const row = params.node?.data as GridRow | undefined;
+  const filter = cellLink && row ? referencedRowFilter(cellLink, (index) => row[columnKey(index)]) : null;
+  if (!cellLink || !filter) {
+    // NULL, or a new row's DEFAULT: nothing to follow, aligned like the rest.
+    return <span className="linked-cell"><span className="linked-cell-value">{text}</span></span>;
+  }
+  // Keep the grid from also selecting or editing the cell.
+  const stop = (event: SyntheticEvent) => event.stopPropagation();
+  return (
+    <span className="linked-cell">
+      <span className="linked-cell-value">{text}</span>
+      <button
+        type="button"
+        className="cell-link-button"
+        tabIndex={-1}
+        aria-label={`Open the referenced row in ${linkTargetLabel(cellLink.link)}`}
+        title={`Open the referenced row in ${linkTargetLabel(cellLink.link)}`}
+        onPointerDown={stop}
+        onMouseDown={stop}
+        onDoubleClick={stop}
+        onClick={(event) => {
+          event.stopPropagation();
+          event.preventDefault();
+          onOpen(cellLink);
+        }}
+      >
+        <ArrowUpRight size={12} strokeWidth={2.25} />
+      </button>
+    </span>
+  );
 }
 
 function formatCell(value: unknown, category?: string) {

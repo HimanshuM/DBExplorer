@@ -56,6 +56,23 @@ func (s *ExplorerService) SignalBackend(ctx context.Context, profileID domain.Co
 	return provider.SignalBackend(ctx, database, pid, terminate)
 }
 
+// ForeignKeyLinks lists the foreign keys of the tables with these OIDs in
+// database, for links from result cells to the rows they point to.
+func (s *ExplorerService) ForeignKeyLinks(ctx context.Context, profileID domain.ConnProfileID, database string, tableOIDs []uint32) ([]domain.ForeignKeyLink, error) {
+	conn, profile, err := s.getOrOpenConn(ctx, profileID)
+	if err != nil {
+		return nil, err
+	}
+	linker, ok := conn.Explorer().(driver.ForeignKeyLinker)
+	if !ok || len(tableOIDs) == 0 {
+		return []domain.ForeignKeyLink{}, nil
+	}
+	if database == "" {
+		database = profile.Database
+	}
+	return linker.ForeignKeyLinks(ctx, database, tableOIDs)
+}
+
 func (s *ExplorerService) activityProvider(ctx context.Context, profileID domain.ConnProfileID, database string) (driver.ActivityProvider, string, error) {
 	conn, profile, err := s.getOrOpenConn(ctx, profileID)
 	if err != nil {

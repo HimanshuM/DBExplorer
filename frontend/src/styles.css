@@ -4127,3 +4127,50 @@ th:first-child {
 .trust-host-key.danger {
   color: #f4a3a9;
 }
+
+/* A foreign-key cell: the value, and a link to the row it points to, dim
+   until the row is hovered. */
+.linked-cell {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  width: 100%;
+}
+
+.linked-cell-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pte-cell-right-aligned .linked-cell-value {
+  text-align: right;
+}
+
+.cell-link-button {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: #7fa7ff;
+  cursor: pointer;
+  opacity: 0;
+}
+
+.pte-row-hover .cell-link-button {
+  opacity: 0.55;
+}
+
+.cell-link-button:hover,
+.cell-link-button:focus-visible {
+  opacity: 1;
+  background: #26324a;
+}

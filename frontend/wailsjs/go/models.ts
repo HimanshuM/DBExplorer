@@ -178,6 +178,8 @@ export namespace domain {
 	    name: string;
 	    type: ColumnType;
 	    nullable: boolean;
+	    sourceTable?: number;
+	    sourceColumn?: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new ColumnDef(source);
@@ -188,6 +190,8 @@ export namespace domain {
 	        this.name = source["name"];
 	        this.type = this.convertValues(source["type"], ColumnType);
 	        this.nullable = source["nullable"];
+	        this.sourceTable = source["sourceTable"];
+	        this.sourceColumn = source["sourceColumn"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -427,6 +431,28 @@ export namespace domain {
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.name = source["name"];
+	    }
+	}
+	export class ForeignKeyLink {
+	    tableOid: number;
+	    name: string;
+	    columns: number[];
+	    referencedSchema: string;
+	    referencedTable: string;
+	    referencedColumns: string[];
+	
+	    static createFrom(source: any = {}) {
+	        return new ForeignKeyLink(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.tableOid = source["tableOid"];
+	        this.name = source["name"];
+	        this.columns = source["columns"];
+	        this.referencedSchema = source["referencedSchema"];
+	        this.referencedTable = source["referencedTable"];
+	        this.referencedColumns = source["referencedColumns"];
 	    }
 	}
 	export class FunctionInfo {
