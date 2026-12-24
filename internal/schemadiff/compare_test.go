@@ -19,7 +19,7 @@ func TestQuoteIdent(t *testing.T) {
 }
 
 func snapshot(tables ...domain.SnapshotTable) domain.SchemaSnapshot {
-	return domain.SchemaSnapshot{Schemas: []string{"public"}, Tables: tables}
+	return domain.SchemaSnapshot{Schemas: []domain.SnapshotSchema{{Name: "public"}}, Tables: tables}
 }
 
 func scriptOf(result domain.SchemaDiffResult) []string {
@@ -58,7 +58,7 @@ func TestCompareOrdersStatementsByDependency(t *testing.T) {
 	source.Enums = []domain.SnapshotEnum{{Schema: "public", Name: "tier", Labels: []string{"gold", "silver"}}}
 	source.Views = []domain.SnapshotView{{Schema: "public", Name: "big_orders", Definition: " SELECT id\n   FROM public.orders;"}}
 
-	result := Compare(source, domain.SchemaSnapshot{Schemas: []string{"public"}})
+	result := Compare(source, domain.SchemaSnapshot{Schemas: []domain.SnapshotSchema{{Name: "public"}}})
 	sql := scriptOf(result)
 	enum := indexOf(t, sql, "CREATE TYPE public.tier AS ENUM ('gold', 'silver');")
 	createOrders := indexOf(t, sql, "CREATE TABLE public.orders")

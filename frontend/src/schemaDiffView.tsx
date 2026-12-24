@@ -10,12 +10,18 @@ const KIND_LABELS: Record<string, string> = {
   missing: 'Only in source',
   extra: 'Only in target',
   changed: 'Different',
+  renamed: 'Renamed',
 };
 
 const OBJECT_LABELS: Record<string, string> = {
   schema: 'Schema',
   enum: 'Enum type',
+  domain: 'Domain',
+  type: 'Composite type',
   sequence: 'Sequence',
+  function: 'Function',
+  procedure: 'Procedure',
+  trigger: 'Trigger',
   table: 'Table',
   column: 'Column',
   constraint: 'Constraint',
@@ -81,6 +87,7 @@ export function SchemaDiffView({ tab, profiles, onChange, onOpenScript, onCopy }
     missing: differences.filter((d) => d.kind === 'missing').length,
     extra: differences.filter((d) => d.kind === 'extra').length,
     changed: differences.filter((d) => d.kind === 'changed').length,
+    renamed: differences.filter((d) => d.kind === 'renamed').length,
   }), [differences]);
   const statements = result?.statements ?? [];
   const destructiveCount = statements.filter((statement) => statement.destructive).length;
@@ -131,6 +138,7 @@ export function SchemaDiffView({ tab, profiles, onChange, onOpenScript, onCopy }
               <span>
                 {differences.length.toLocaleString()} {differences.length === 1 ? 'difference' : 'differences'}:{' '}
                 {counts.missing} only in source, {counts.extra} only in target, {counts.changed} different
+                {counts.renamed > 0 && `, ${counts.renamed} renamed`}
               </span>
             )}
             {stale && <span className="schema-diff-stale">This compared other databases: Compare again.</span>}
@@ -342,7 +350,12 @@ export function differenceName(difference: domain.SchemaDifference) {
   if (difference.objectType === 'schema') {
     return difference.name;
   }
-  return [difference.schema, difference.table, difference.name].filter(Boolean).join('.');
+  const prefix = [difference.schema, difference.table].filter(Boolean).join('.');
+  // A rename shows both names: public.orders.note → memo.
+  if (difference.oldName) {
+    return `${prefix}.${difference.oldName} → ${difference.name}`;
+  }
+  return `${prefix}.${difference.name}`;
 }
 
 function statementText(statement: domain.MigrationStatement, includeDestructive: boolean) {

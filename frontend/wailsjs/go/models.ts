@@ -1341,6 +1341,7 @@ export namespace domain {
 	    schema: string;
 	    table: string;
 	    name: string;
+	    oldName?: string;
 	    details: string[];
 	    source: string;
 	    target: string;
@@ -1356,6 +1357,7 @@ export namespace domain {
 	        this.schema = source["schema"];
 	        this.table = source["table"];
 	        this.name = source["name"];
+	        this.oldName = source["oldName"];
 	        this.details = source["details"];
 	        this.source = source["source"];
 	        this.target = source["target"];

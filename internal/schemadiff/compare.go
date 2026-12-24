@@ -1,10 +1,11 @@
 // Package schemadiff compares two schema snapshots and writes the statements
 // that make the target's schema match the source's.
 //
-// The statements come in an order that respects dependencies: foreign keys
-// and views that are in the way are dropped first; then schemas, types,
-// sequences, tables and columns are created or changed; then constraints,
-// indexes, foreign keys and views; and the statements that lose data (drops
+// The statements come in an order that respects dependencies: renames
+// first; then foreign keys, views and triggers that are in the way are
+// dropped; then schemas, types, sequences, functions, tables and columns are
+// created or changed; then constraints, indexes, foreign keys, triggers,
+// views, privileges and comments; and the statements that lose data (drops
 // of tables, columns, sequences, types and schemas) come last.
 package schemadiff
 
@@ -19,15 +20,20 @@ import (
 
 // Phases order the script; see the package comment.
 const (
+	phaseFunctionBodies = 1
+	phaseRename         = 5
 	phaseDropForeignKey = 10
 	phaseDropView       = 11
+	phaseDropTrigger    = 12
 	phaseCreateSchema   = 20
-	phaseType           = 21
+	phaseType           = 21 // enums, then domains, then composite types (order)
 	phaseSequence       = 22
+	phaseFunction       = 23
 	phaseCreateTable    = 30
 	phaseCreatePart     = 31
 	phaseAlterColumn    = 32 // before new columns: a new generated column may read a changed one
 	phaseAddColumn      = 33
+	phaseLateFunction   = 34 // functions that take or return a table's row type
 	phaseDropConstraint = 40
 	phaseDropIndex      = 41
 	phaseDropColumn     = 42
@@ -35,16 +41,24 @@ const (
 	phaseCreateIndex    = 51
 	phaseAddForeignKey  = 52
 	phaseOwnedBy        = 53
+	phaseAddTrigger     = 54
+	phaseTriggerState   = 55
 	phaseView           = 60
 	phaseViewIndex      = 61
+	phaseGrant          = 65 // revokes, then grants (order)
+	phaseComment        = 66
 	phaseDropTable      = 70
+	phaseDropFunction   = 71
 	phaseDropSequence   = 72
 	phaseDropType       = 73
 	phaseDropSchema     = 74
 )
 
 // NotCompared lists what the comparison leaves out, for the UI to say so.
-var NotCompared = []string{"functions and procedures", "triggers", "domains and composite types", "privileges", "comments", "extensions"}
+var NotCompared = []string{
+	"owners", "column privileges", "aggregates", "row-level security policies", "rules",
+	"extensions", "foreign tables", "event triggers", "operators, casts and collations",
+}
 
 type statement struct {
 	phase, order, seq int
@@ -59,15 +73,35 @@ type builder struct {
 	// difference each is for: a view that reads one blocks that, so it is
 	// dropped first and created again.
 	altered map[string]map[string]int
+	// The target server's roles (nil when unknown): a grant to another fails.
+	targetRoles map[string]bool
+	// The source's tables, qualified, for functionPhase.
+	sourceTables []string
+	// Whether "SET LOCAL check_function_bodies" was added.
+	functionBodies bool
 }
 
 // Compare returns the differences between the snapshots, seen from the
 // target, and the statements that make the target match the source.
 func Compare(source, target domain.SchemaSnapshot) domain.SchemaDiffResult {
 	b := &builder{altered: map[string]map[string]int{}}
+	if len(target.Roles) > 0 {
+		b.targetRoles = map[string]bool{}
+		for _, role := range target.Roles {
+			b.targetRoles[role] = true
+		}
+	}
+	for _, table := range source.Tables {
+		b.sourceTables = append(b.sourceTables, qualified(table.Schema, table.Name))
+	}
+	// Objects renamed on one side are paired up first, under the source's names.
+	target = b.renames(source, target)
 	b.schemas(source.Schemas, target.Schemas)
 	b.enums(source.Enums, target.Enums)
+	b.domains(source.Domains, target.Domains)
+	b.composites(source.Composites, target.Composites)
 	b.sequences(source.Sequences, target.Sequences)
+	b.functions(source.Functions, target.Functions)
 	b.tables(source.Tables, target.Tables)
 	b.views(source.Views, target.Views)
 
@@ -140,16 +174,22 @@ func match[T any](source, target []T, key func(T) string, both func(s, t T), onl
 	}
 }
 
-func (b *builder) schemas(source, target []string) {
-	match(source, target, func(s string) string { return s },
-		func(string, string) {},
-		func(schema string) {
-			b.diff(domain.SchemaDifference{Kind: domain.DifferenceMissing, ObjectType: "schema", Schema: schema, Name: schema})
-			b.add(phaseCreateSchema, fmt.Sprintf("CREATE SCHEMA %s;", quoteIdent(schema)))
+func (b *builder) schemas(source, target []domain.SnapshotSchema) {
+	match(source, target, func(s domain.SnapshotSchema) string { return s.Name },
+		func(s, t domain.SnapshotSchema) {
+			on := "SCHEMA " + quoteIdent(s.Name)
+			b.commentAndGrants(domain.SchemaDifference{ObjectType: "schema", Schema: s.Name, Name: s.Name}, on, on, s.Comment, t.Comment, s.Grants, t.Grants)
 		},
-		func(schema string) {
-			b.diff(domain.SchemaDifference{Kind: domain.DifferenceExtra, ObjectType: "schema", Schema: schema, Name: schema})
-			b.destructive(phaseDropSchema, fmt.Sprintf("DROP SCHEMA %s;", quoteIdent(schema)))
+		func(schema domain.SnapshotSchema) {
+			b.diff(domain.SchemaDifference{Kind: domain.DifferenceMissing, ObjectType: "schema", Schema: schema.Name, Name: schema.Name})
+			b.add(phaseCreateSchema, fmt.Sprintf("CREATE SCHEMA %s;", quoteIdent(schema.Name)))
+			on := "SCHEMA " + quoteIdent(schema.Name)
+			b.newGrants(on, schema.Grants)
+			b.newComment(on, schema.Comment)
+		},
+		func(schema domain.SnapshotSchema) {
+			b.diff(domain.SchemaDifference{Kind: domain.DifferenceExtra, ObjectType: "schema", Schema: schema.Name, Name: schema.Name})
+			b.destructive(phaseDropSchema, fmt.Sprintf("DROP SCHEMA %s;", quoteIdent(schema.Name)))
 		})
 }
 
@@ -166,10 +206,11 @@ func enumLabels(labels []string) string {
 func (b *builder) enums(source, target []domain.SnapshotEnum) {
 	match(source, target, enumKey,
 		func(s, t domain.SnapshotEnum) {
+			name := qualified(s.Schema, s.Name)
+			b.commentAndGrants(domain.SchemaDifference{ObjectType: "enum", Schema: s.Schema, Name: s.Name}, "TYPE "+name, "TYPE "+name, s.Comment, t.Comment, s.Grants, t.Grants)
 			if slices.Equal(s.Labels, t.Labels) {
 				return
 			}
-			name := qualified(s.Schema, s.Name)
 			b.diff(domain.SchemaDifference{
 				Kind: domain.DifferenceChanged, ObjectType: "enum", Schema: s.Schema, Name: s.Name,
 				Details: []string{"values differ"}, Source: enumLabels(s.Labels), Target: enumLabels(t.Labels),
@@ -201,10 +242,14 @@ func (b *builder) enums(source, target []domain.SnapshotEnum) {
 		func(e domain.SnapshotEnum) {
 			b.diff(domain.SchemaDifference{Kind: domain.DifferenceMissing, ObjectType: "enum", Schema: e.Schema, Name: e.Name, Source: enumLabels(e.Labels)})
 			b.add(phaseType, fmt.Sprintf("CREATE TYPE %s AS ENUM (%s);", qualified(e.Schema, e.Name), enumLabels(e.Labels)))
+			on := "TYPE " + qualified(e.Schema, e.Name)
+			b.newGrants(on, e.Grants)
+			b.newComment(on, e.Comment)
 		},
 		func(e domain.SnapshotEnum) {
 			b.diff(domain.SchemaDifference{Kind: domain.DifferenceExtra, ObjectType: "enum", Schema: e.Schema, Name: e.Name, Target: enumLabels(e.Labels)})
-			b.destructive(phaseDropType, fmt.Sprintf("DROP TYPE %s;", qualified(e.Schema, e.Name)))
+			statement := b.add(phaseDropType, fmt.Sprintf("DROP TYPE %s;", qualified(e.Schema, e.Name)))
+			statement.order, statement.Destructive = 2, true
 		})
 }
 
@@ -258,10 +303,12 @@ func (b *builder) sequences(source, target []domain.SnapshotSequence) {
 			if ownerChanged {
 				details = append(details, fmt.Sprintf("owned by: %s → %s", sequenceOwner(t), sequenceOwner(s)))
 			}
+			name := qualified(s.Schema, s.Name)
+			on := "SEQUENCE " + name
+			b.commentAndGrants(domain.SchemaDifference{ObjectType: "sequence", Schema: s.Schema, Name: s.Name}, on, on, s.Comment, t.Comment, s.Grants, t.Grants)
 			if len(details) == 0 {
 				return
 			}
-			name := qualified(s.Schema, s.Name)
 			b.diff(domain.SchemaDifference{
 				Kind: domain.DifferenceChanged, ObjectType: "sequence", Schema: s.Schema, Name: s.Name,
 				Details: details, Source: sequenceOptions(s), Target: sequenceOptions(t),
@@ -277,6 +324,8 @@ func (b *builder) sequences(source, target []domain.SnapshotSequence) {
 			name := qualified(s.Schema, s.Name)
 			b.diff(domain.SchemaDifference{Kind: domain.DifferenceMissing, ObjectType: "sequence", Schema: s.Schema, Name: s.Name, Source: sequenceOptions(s)})
 			b.add(phaseSequence, fmt.Sprintf("CREATE SEQUENCE %s %s;", name, sequenceOptions(s)))
+			b.newGrants("SEQUENCE "+name, s.Grants)
+			b.newComment("SEQUENCE "+name, s.Comment)
 			if s.OwnedByTable != "" {
 				b.add(phaseOwnedBy, fmt.Sprintf("ALTER SEQUENCE %s OWNED BY %s;", name, sequenceOwner(s)))
 			}
@@ -373,6 +422,16 @@ func (b *builder) tables(source, target []domain.SnapshotTable) {
 			}
 			for _, index := range t.Indexes {
 				b.add(phaseCreateIndex, createIndex(index.Definition))
+				b.newComment(indexOn(t.Schema, index), index.Comment)
+			}
+			for _, trigger := range t.Triggers {
+				b.createTrigger(t, trigger)
+			}
+			name := qualified(t.Schema, t.Name)
+			b.newGrants("TABLE "+name, t.Grants)
+			b.newComment("TABLE "+name, t.Comment)
+			for _, column := range t.Columns {
+				b.newComment(columnOn(t, column), column.Comment)
 			}
 		},
 		func(t domain.SnapshotTable) {
@@ -385,12 +444,26 @@ func (b *builder) tables(source, target []domain.SnapshotTable) {
 		})
 }
 
+func columnOn(t domain.SnapshotTable, c domain.SnapshotColumn) string {
+	return "COLUMN " + qualified(t.Schema, t.Name) + "." + quoteIdent(c.Name)
+}
+
+func constraintOn(t domain.SnapshotTable, c domain.SnapshotConstraint) string {
+	return fmt.Sprintf("CONSTRAINT %s ON %s", quoteIdent(c.Name), qualified(t.Schema, t.Name))
+}
+
+func indexOn(schema string, i domain.SnapshotIndex) string {
+	return "INDEX " + qualified(schema, i.Name)
+}
+
+// addConstraint adds a constraint, with its comment.
 func (b *builder) addConstraint(t domain.SnapshotTable, c domain.SnapshotConstraint) {
 	phase := phaseAddConstraint
 	if c.Type == "f" {
 		phase = phaseAddForeignKey
 	}
 	b.add(phase, fmt.Sprintf("ALTER TABLE %s ADD CONSTRAINT %s %s;", qualified(t.Schema, t.Name), quoteIdent(c.Name), c.Definition))
+	b.newComment(constraintOn(t, c), c.Comment)
 }
 
 func (b *builder) dropConstraint(t domain.SnapshotTable, c domain.SnapshotConstraint) {
@@ -412,8 +485,15 @@ func (b *builder) changedTable(s, t domain.SnapshotTable) {
 			"Recreate the table, or detach and attach the partition, by hand.")
 	}
 
+	b.commentAndGrants(domain.SchemaDifference{ObjectType: "table", Schema: s.Schema, Name: s.Name}, "TABLE "+name, "TABLE "+name, s.Comment, t.Comment, s.Grants, t.Grants)
 	match(s.Columns, t.Columns, func(c domain.SnapshotColumn) string { return c.Name },
-		func(sc, tc domain.SnapshotColumn) { b.changedColumn(s, sc, tc) },
+		func(sc, tc domain.SnapshotColumn) {
+			if b.changedColumn(s, sc, tc) {
+				b.newComment(columnOn(s, sc), sc.Comment) // added again: the comment went with it
+				return
+			}
+			b.commentDifference(domain.SchemaDifference{ObjectType: "column", Schema: s.Schema, Table: s.Name, Name: sc.Name}, columnOn(s, sc), sc.Comment, tc.Comment)
+		},
 		func(c domain.SnapshotColumn) {
 			b.diff(domain.SchemaDifference{Kind: domain.DifferenceMissing, ObjectType: "column", Schema: s.Schema, Table: s.Name, Name: c.Name, Source: columnDefinition(c)})
 			sql := fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s;", name, columnDefinition(c))
@@ -422,6 +502,7 @@ func (b *builder) changedTable(s, t domain.SnapshotTable) {
 			} else {
 				b.add(phaseAddColumn, sql)
 			}
+			b.newComment(columnOn(s, c), c.Comment)
 		},
 		func(c domain.SnapshotColumn) {
 			b.diff(domain.SchemaDifference{Kind: domain.DifferenceExtra, ObjectType: "column", Schema: s.Schema, Table: s.Name, Name: c.Name, Target: columnDefinition(c)})
@@ -431,6 +512,7 @@ func (b *builder) changedTable(s, t domain.SnapshotTable) {
 
 	b.constraints(s, s.Constraints, t.Constraints)
 	b.indexes(s.Schema, s.Name, s.Indexes, t.Indexes, phaseCreateIndex)
+	b.triggers(s, s.Triggers, t.Triggers)
 }
 
 func (b *builder) constraints(table domain.SnapshotTable, source, target []domain.SnapshotConstraint) {
@@ -438,6 +520,7 @@ func (b *builder) constraints(table domain.SnapshotTable, source, target []domai
 	match(source, target, key,
 		func(s, t domain.SnapshotConstraint) {
 			if s.Type == t.Type && s.Definition == t.Definition {
+				b.commentDifference(domain.SchemaDifference{ObjectType: "constraint", Schema: table.Schema, Table: table.Name, Name: s.Name}, constraintOn(table, s), s.Comment, t.Comment)
 				return
 			}
 			b.diff(domain.SchemaDifference{
@@ -465,6 +548,7 @@ func (b *builder) indexes(schema, table string, source, target []domain.Snapshot
 	match(source, target, key,
 		func(s, t domain.SnapshotIndex) {
 			if s.Definition == t.Definition {
+				b.commentDifference(domain.SchemaDifference{ObjectType: "index", Schema: schema, Table: table, Name: s.Name}, indexOn(schema, s), s.Comment, t.Comment)
 				return
 			}
 			b.diff(domain.SchemaDifference{
@@ -473,10 +557,12 @@ func (b *builder) indexes(schema, table string, source, target []domain.Snapshot
 			})
 			drop(t)
 			b.add(createPhase, createIndex(s.Definition))
+			b.newComment(indexOn(schema, s), s.Comment)
 		},
 		func(i domain.SnapshotIndex) {
 			b.diff(domain.SchemaDifference{Kind: domain.DifferenceMissing, ObjectType: "index", Schema: schema, Table: table, Name: i.Name, Source: i.Definition})
 			b.add(createPhase, createIndex(i.Definition))
+			b.newComment(indexOn(schema, i), i.Comment)
 		},
 		func(i domain.SnapshotIndex) {
 			b.diff(domain.SchemaDifference{Kind: domain.DifferenceExtra, ObjectType: "index", Schema: schema, Table: table, Name: i.Name, Target: i.Definition})
@@ -484,9 +570,11 @@ func (b *builder) indexes(schema, table string, source, target []domain.Snapshot
 		})
 }
 
-func (b *builder) changedColumn(table domain.SnapshotTable, s, t domain.SnapshotColumn) {
+// changedColumn changes a column both sides have; it reports whether the
+// column is dropped and added again (so its comment is lost).
+func (b *builder) changedColumn(table domain.SnapshotTable, s, t domain.SnapshotColumn) bool {
 	if columnDefinition(s) == columnDefinition(t) {
-		return
+		return false
 	}
 	name := qualified(table.Schema, table.Name)
 	column := quoteIdent(s.Name)
@@ -514,7 +602,7 @@ func (b *builder) changedColumn(table domain.SnapshotTable, s, t domain.Snapshot
 		b.alter(table, s.Name)
 		b.add(phaseAlterColumn, fmt.Sprintf("ALTER TABLE %s DROP COLUMN %s;", name, column)).Destructive = true
 		b.add(phaseAlterColumn, fmt.Sprintf("ALTER TABLE %s ADD COLUMN %s;", name, columnDefinition(s))).Destructive = true
-		return
+		return true
 	}
 
 	typeChanged := s.Type != t.Type || s.Collation != t.Collation
@@ -583,6 +671,7 @@ func (b *builder) changedColumn(table domain.SnapshotTable, s, t domain.Snapshot
 		statement.Review = p.review
 		statement.Destructive = p.destructive
 	}
+	return false
 }
 
 func orNone(value string) string {
@@ -621,6 +710,10 @@ func createIndex(definition string) string {
 }
 
 func viewKey(v domain.SnapshotView) string { return v.Schema + "\x00" + v.Name }
+
+func viewOn(v domain.SnapshotView) string {
+	return viewKind(v) + " " + qualified(v.Schema, v.Name)
+}
 
 func viewKind(v domain.SnapshotView) string {
 	if v.Materialized {
@@ -697,11 +790,20 @@ func (b *builder) views(source, target []domain.SnapshotView) {
 	dropView := func(v domain.SnapshotView) {
 		b.add(phaseDropView, fmt.Sprintf("DROP %s %s;", viewKind(v), qualified(v.Schema, v.Name))).order = dropOrder[viewKey(v)]
 	}
+	// A view created, or created again, gets its privileges, comment and
+	// indexes from the source.
 	recreate := func(v domain.SnapshotView) {
 		b.add(phaseView, createView(v, false))
 		for _, index := range v.Indexes {
 			b.add(phaseViewIndex, createIndex(index.Definition))
+			b.newComment(indexOn(v.Schema, index), index.Comment)
 		}
+		b.newGrants("TABLE "+qualified(v.Schema, v.Name), v.Grants)
+		b.newComment(viewOn(v), v.Comment)
+	}
+	keep := func(s, t domain.SnapshotView) {
+		name := qualified(s.Schema, s.Name)
+		b.commentAndGrants(domain.SchemaDifference{ObjectType: "view", Schema: s.Schema, Name: s.Name}, viewOn(s), "TABLE "+name, s.Comment, t.Comment, s.Grants, t.Grants)
 	}
 	match(source, target, viewKey,
 		func(s, t domain.SnapshotView) {
@@ -725,6 +827,7 @@ func (b *builder) views(source, target []domain.SnapshotView) {
 			}
 			if same {
 				b.indexes(s.Schema, s.Name, s.Indexes, t.Indexes, phaseViewIndex)
+				keep(s, t)
 				return
 			}
 			b.diff(domain.SchemaDifference{
@@ -738,6 +841,7 @@ func (b *builder) views(source, target []domain.SnapshotView) {
 				return
 			}
 			b.review(phaseView, createView(s, true), "Fails if the view's columns were removed, renamed or retyped: then drop it first, with the views that read it.")
+			keep(s, t) // CREATE OR REPLACE keeps them
 		},
 		func(v domain.SnapshotView) {
 			b.diff(domain.SchemaDifference{Kind: domain.DifferenceMissing, ObjectType: "view", Schema: v.Schema, Name: v.Name, Source: createView(v, false)})

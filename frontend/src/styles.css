@@ -4327,6 +4327,11 @@ th:first-child {
   color: #f4a3a9;
 }
 
+.schema-diff-kind.renamed {
+  background: rgba(97, 175, 239, 0.16);
+  color: #8cc4f2;
+}
+
 .schema-diff-kind.changed {
   background: rgba(229, 192, 123, 0.16);
   color: #e5c07b;
@@ -4400,6 +4405,8 @@ th:first-child {
 
 .schema-diff-detail .schema-diff-sql {
   flex: none;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   margin: 0 10px;
   border: 1px solid #272d37;
   border-radius: 4px;
