@@ -65,6 +65,10 @@ GO
 GOTOOLCHAIN=go1.26.2 go run ./cmd/zz_kclean; rm -rf cmd/zz_kclean
 ```
 
+### When `wails dev` reports "too many open files"
+
+The file watchers need inotify instances, and the per-user limit (`/proc/sys/fs/inotify/max_user_instances`, 128 here) can be used up by editors and other dev servers. `wails dev` then can't watch files and its Vite exits, so `:34115` answers 502. Don't stop the user's programs: run the dev binary (as below) against `npx vite preview --port 5178` instead, which serves the built `frontend/dist` without watching. Rebuild with `npm run build` after a frontend change and reload.
+
 ### When the user's own `wails dev` is already running
 
 `wails dev` needs ports 5177 and 34115, and it rebuilds `build/bin/DBExplorer-dev-linux-amd64`, which the user's instance is running. If `lsof -nP -iTCP:5177 -iTCP:34115 -sTCP:LISTEN` shows those ports taken, leave that instance alone: it uses the user's real profiles. Run a second instance from a dev-mode binary in a scratch directory instead:
