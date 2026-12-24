@@ -859,10 +859,12 @@ export default function App() {
           return;
         }
 
-        const restoredTabs = workspace.tabs
+        // A workspace never saved (a first start) has no tabs: null, not [].
+        const savedTabs = workspace.tabs ?? [];
+        const restoredTabs = savedTabs
           .map((script, index) => editorTabFromScript(domain.ScriptTabState.createFrom(script), index + 1))
           .filter((tab) => tab.id);
-        workspace.tabs.forEach((script) => {
+        savedTabs.forEach((script) => {
           if (script.id && script.viewState) {
             viewStatesRef.current.set(script.id, script.viewState);
           }

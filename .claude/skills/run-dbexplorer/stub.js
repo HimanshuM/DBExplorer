@@ -77,6 +77,10 @@
         if (window.__stubLoads <= (window.__STUB_WORKSPACE_FAILURES || 0)) {
           throw new Error('backend not ready');
         }
+        if (window.__STUB_WORKSPACE_EMPTY) {
+          // A first start: the backend sends no tabs at all (null).
+          return { tabs: null, activeTabId: '' };
+        }
         return {
           tabs: [{ id: 'query_1', title: 'Saved tab', sql: 'select 42', savedSql: 'select 42', profileId: 'stub', database: 'postgres' }],
           activeTabId: 'query_1',
